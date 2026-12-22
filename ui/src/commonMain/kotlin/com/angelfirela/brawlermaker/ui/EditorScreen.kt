@@ -91,7 +91,10 @@ fun EditorScreen(state: AppState) {
                                 Step.BASICS -> Basics(state, brawler)
                                 Step.LOOK -> Look(state, brawler, game)
                                 Step.ATTACK -> SkillEditor(brawler.attack, false, brawler, game) { state.update { copy(attack = it) } }
-                                Step.SUPER -> SkillEditor(brawler.superSkill, true, brawler, game) { state.update { copy(superSkill = it) } }
+                                Step.SUPER -> {
+                                    SkillEditor(brawler.superSkill, true, brawler, game) { state.update { copy(superSkill = it) } }
+                                    if (game.starPowers.isNotEmpty()) StarPowerPanel(state, brawler, game)
+                                }
                                 Step.REVIEW -> Review(brawler, game, showCard = !wide)
                             }
                         }
@@ -283,6 +286,22 @@ private fun SkillEditor(skill: Skill, isSuper: Boolean, brawler: Brawler, game: 
     }
 }
 
+/** Only for older games, which need every brawler to have a star power. */
+@Composable
+private fun StarPowerPanel(state: AppState, brawler: Brawler, game: GameData) {
+    var picking by remember { mutableStateOf(false) }
+    val current = game.starPowerFor(brawler) ?: return
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Star power")
+        ChoiceRow("Works like", current.label, "${current.hero.name}'s", current.hero.icon, brawler.rarity.color, { picking = true })
+        Body("This version of the game needs one. Some only do something with the attack or super they were made for.", size = 13.sp)
+    }
+    if (picking) PickerDialog(
+        "Choose a star power", remember(game) { game.starPowers.map { Choice(it.id, it.label, it.hero.name, it.hero.icon) } }, current.id,
+        { id -> state.update { copy(starPower = id) }; picking = false }, { picking = false },
+    )
+}
+
 @Composable
 private fun Review(brawler: Brawler, game: GameData, showCard: Boolean) {
     if (showCard) PreviewCard(brawler, game, Modifier.fillMaxWidth())
@@ -296,6 +315,7 @@ private fun Review(brawler: Brawler, game: GameData, showCard: Boolean) {
         Line("Class", brawler.title.ifBlank { "Custom brawler" })
         Line("Description", brawler.description.ifBlank { "None" })
         Line("Model", game.skin(brawler.model)?.label ?: brawler.model)
+        game.starPowerFor(brawler)?.let { Line("Star power", it.label) }
     }
     for ((label, skill) in listOf("Attack" to brawler.attack, "Super" to brawler.superSkill)) Panel(Modifier.fillMaxWidth()) {
         SectionTitle(skill.name.ifBlank { label })

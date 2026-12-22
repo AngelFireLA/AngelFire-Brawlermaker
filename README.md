@@ -19,6 +19,12 @@ Download the latest version from the [releases page](https://github.com/AngelFir
 
 Brawlers are saved in the app, so you can edit them later, put several in one game, or share them as `.brawler` files.
 
+### Other versions (advanced)
+
+You can also make brawlers for **v14**. On the home screen, open **Advanced** and choose your own v14 APK (one that isn't encrypted), or a ZIP of its `csv_logic` and `localization` folders. With a ZIP you get the changed files back instead of an APK.
+
+This is experimental: the files are checked against v14's own, but haven't been tried in the game yet. Other old versions that store skins the same way may work too.
+
 ## Good to know
 
 - Brawl Stars v29 is a **32-bit game**. Some recent phones (such as the Pixel 7 and later) only run 64-bit apps and can't play it.
@@ -40,7 +46,7 @@ You need JDK 21 and, for the Android app, the Android SDK (Android Studio instal
 | `gradlew :desktop:packageReleaseMsi` | Windows installer |
 | `gradlew :desktop:createReleaseDistributable` | Portable Windows app |
 | `gradlew :android:assembleRelease` | Android APK |
-| `gradlew :core:test :desktop:test -PtestApk=path/to/v29.apk` | All tests, including ones that build a real game |
+| `gradlew :core:test :desktop:test -PtestApk=path/to/v29.apk` | All tests, including ones that build a real game. Add `-PtestV14=path/to/V14.zip` for the v14 ones |
 
 To sign Android releases with your own key, add a `keystore.properties` file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Without it, the debug key is used.
 

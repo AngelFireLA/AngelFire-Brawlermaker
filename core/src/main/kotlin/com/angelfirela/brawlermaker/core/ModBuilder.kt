@@ -7,9 +7,7 @@ import java.text.Normalizer
  * (relative to `assets/`) to new contents, so a failure can never leave a half-made game behind.
  */
 class ModBuilder(private val game: GameData, private val readTexture: (String) -> ByteArray?) {
-    private val tables = GameData.REQUIRED.keys
-        .filter { it != "projectiles" }
-        .associateWith { GameData.table(game.files, it) }
+    private val tables = GameData.tables(game.files) - "projectiles"
     private val texts = game.files.list("localization")
         .filter { it.endsWith(".csv") }
         .associateWith { CsvTable(game.files.read(it) ?: ByteArray(0)) }
@@ -95,6 +93,7 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             "Name" to "${id}_ulti", "MetaType" to "3", "IconExportName" to "ulti_icon",
             "Skill" to "${id}Ulti", "TID" to "${tid}_ULTI",
         ))
+        game.starPowerFor(brawler)?.let { cards.append(it.row, own + mapOf("Name" to "${id}_unique")) }
     }
 
     private fun addCharacter(id: String, tid: String, brawler: Brawler) {
@@ -130,19 +129,19 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             textures["sc3d/$gameName"] = bytes
             gameName
         }
-        val values = LinkedHashMap<String, String>()
-        tables.getValue("skins").columns.associateWithTo(values) { "" }
-        values["Name"] = "${id}Default"
-        values["Conf"] = "${id}Default"
-        for (column in TEXTURE_COLUMNS) values[column] = custom ?: texture?.row?.get(column).orEmpty()
-        if (custom == null) values["MaterialsFile"] = texture?.row?.get("MaterialsFile").orEmpty()
-        tables.getValue("skins").append(null, values)
-
+        val look = LinkedHashMap<String, String>()
+        for (column in TEXTURE_COLUMNS) look[column] = custom ?: texture?.row?.get(column).orEmpty()
+        if (custom == null) look["MaterialsFile"] = texture?.row?.get("MaterialsFile").orEmpty()
         // Projectile overrides on the skin would win over the ones chosen for the skills.
-        tables.getValue("skin_confs").append(
-            model.conf,
-            PROJECTILE_COLUMNS.associateWith { "" } + mapOf("Name" to "${id}Default", "Character" to id),
-        )
+        val conf = PROJECTILE_COLUMNS.associateWith { "" } + mapOf("Name" to "${id}Default", "Character" to id)
+
+        val skins = tables.getValue("skins")
+        if (game.oldLayout) {
+            skins.append(model.row, SHOP_COLUMNS.associateWith { "" } + look + conf)
+        } else {
+            skins.append(null, look + mapOf("Name" to "${id}Default", "Conf" to "${id}Default"))
+            tables.getValue("skin_confs").append(model.conf, conf)
+        }
     }
 
     private fun addSkill(id: String, skill: Skill, isSuper: Boolean) {
@@ -186,6 +185,9 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             "MainAttackProjectile", "SecondaryProjectile", "UltiProjectile", "AutoAttackProjectile",
             "ProjectileForShockyStarPower", "IncendiaryStarPowerAreaEffect",
         )
+
+        /** What a skin costs, is called and changes about pets. A brawler's default skin has none of that. */
+        val SHOP_COLUMNS = listOf("ObtainType", "PetSkin", "CostGems", "Priority", "TID")
 
         /** Camera framing, voice and effects that have to match the 3D model. */
         val MODEL_COLUMNS = listOf(

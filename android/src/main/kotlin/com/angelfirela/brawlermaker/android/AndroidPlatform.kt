@@ -23,9 +23,9 @@ class AndroidPlatform(private val context: Context) : Platform {
     override val storage: File = context.filesDir
     override val canInstall = true
 
-    // The v29 game only contains 32-bit code, which some recent phones can't run at all.
+    // Shown for games that only contain 32-bit code, which some recent phones can't run at all.
     override val deviceWarning: String? = if (Build.SUPPORTED_32_BIT_ABIS.isNotEmpty()) null else {
-        "This phone only runs 64-bit apps, and Brawl Stars v29 is a 32-bit game. " +
+        "This phone only runs 64-bit apps, and this version of Brawl Stars is a 32-bit game. " +
             "You can build it here, but you'll need another phone to play it."
     }
 

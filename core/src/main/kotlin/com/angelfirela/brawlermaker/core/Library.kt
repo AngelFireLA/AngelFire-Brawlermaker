@@ -10,6 +10,15 @@ import java.util.UUID
 /** The user's saved brawlers and textures, plus the base game, under one folder. */
 class Library(val root: File) {
     val baseApk = File(root, "base.apk")
+
+    /** A game of another version that the user brought, kept next to the normal one. */
+    val otherGame = File(root, "other-game.apk")
+    private val otherGameMarker = File(root, "use-other-game")
+
+    /** Whether [otherGame] is the one to open. Remembered between launches. */
+    var usesOtherGame: Boolean
+        get() = otherGameMarker.isFile && otherGame.isFile
+        set(value) { if (value) otherGameMarker.writeText("") else otherGameMarker.delete() }
     val exports = File(root, "exports")
     private val brawlers = File(root, "brawlers")
     private val textures = File(root, "textures")

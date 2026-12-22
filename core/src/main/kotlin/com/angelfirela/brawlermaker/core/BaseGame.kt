@@ -25,8 +25,8 @@ object BaseGame {
         fetch(link, part, onProgress)
     }
 
-    /** Copies a user-picked APK to [target]. */
-    fun import(source: InputStream, size: Long, target: File, onProgress: (Float) -> Unit) = replace(target) { part ->
+    /** Copies a user-picked game to [target]. [anyVersion] also allows older games and ZIPs of loose CSV files. */
+    fun import(source: InputStream, size: Long, target: File, anyVersion: Boolean = false, onProgress: (Float) -> Unit) = replace(target, anyVersion) { part ->
         part.outputStream().use { out -> copy(source, out) { done -> if (size > 0) onProgress(fraction(done, size)) } }
     }
 
@@ -52,15 +52,18 @@ object BaseGame {
     }
 
     /** Works next to [target] and checks the result is usable, so a bad file never replaces a good one. */
-    private fun replace(target: File, fill: (File) -> Unit) {
+    private fun replace(target: File, anyVersion: Boolean = false, fill: (File) -> Unit) {
         target.absoluteFile.parentFile.mkdirs()
         val part = File(target.path + ".part").apply { delete() }
         try {
             fill(part)
             try {
-                GameData.load(ApkGameFiles(part))
+                val files = ApkGameFiles(part)
+                val oldLayout = GameData.load(files).oldLayout
+                if (!anyVersion && oldLayout) throw BrawlerMakerException("That's an older version of the game. You can use it under Advanced.")
+                if (!anyVersion && !files.isApk) throw BrawlerMakerException("That's a ZIP of game files, not an APK. You can use it under Advanced.")
             } catch (e: IOException) {
-                throw BrawlerMakerException("That file isn't a valid APK.", e)
+                throw BrawlerMakerException("That file isn't a valid APK or ZIP.", e)
             }
             target.delete()
             if (!part.renameTo(target)) throw BrawlerMakerException("Couldn't save the base game.")

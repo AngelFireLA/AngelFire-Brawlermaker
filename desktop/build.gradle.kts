@@ -22,6 +22,7 @@ dependencies {
 
 tasks.test {
     environment("BRAWLERMAKER_TEST_APK", providers.gradleProperty("testApk").orNull ?: "")
+    environment("BRAWLERMAKER_TEST_V14", providers.gradleProperty("testV14").orNull ?: "")
     maxHeapSize = "1500m"
     testLogging { events("passed", "skipped", "failed") }
 }

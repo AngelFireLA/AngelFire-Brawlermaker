@@ -10,17 +10,26 @@ interface GameFiles {
     fun read(path: String): ByteArray?
 }
 
+/** A whole game, or just a ZIP that has its `csv_logic` and `localization` folders somewhere inside. */
 class ApkGameFiles(private val apk: File) : GameFiles {
-    override fun list(directory: String): List<String> = ZipFile(apk).use { zip ->
-        zip.entries().asSequence()
-            .map { it.name }
-            .filter { it.startsWith("assets/$directory/") && !it.endsWith("/") }
-            .map { it.removePrefix("assets/") }
-            .toList()
+    private val names by lazy { ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() } }
+    private val prefix by lazy {
+        val marker = "csv_logic/characters.csv"
+        if ("assets/$marker" in names) "assets/"
+        else names.firstOrNull { it == marker || it.endsWith("/$marker") }?.removeSuffix(marker) ?: "assets/"
     }
 
+    /** False for a ZIP of loose files, which can't be turned into an installable game. */
+    val isApk: Boolean get() = "AndroidManifest.xml" in names
+
+    /** True when the game only has 32-bit code, which some recent phones can't run. */
+    val is32BitOnly: Boolean get() = names.any { it.startsWith("lib/armeabi") } && names.none { it.startsWith("lib/arm64") }
+
+    override fun list(directory: String): List<String> =
+        names.filter { it.startsWith("$prefix$directory/") && !it.endsWith("/") }.map { it.removePrefix(prefix) }
+
     override fun read(path: String): ByteArray? = ZipFile(apk).use { zip ->
-        zip.getEntry("assets/$path")?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
+        zip.getEntry(prefix + path)?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
     }
 }
 

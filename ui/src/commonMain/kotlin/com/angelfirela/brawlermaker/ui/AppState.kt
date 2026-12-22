@@ -31,7 +31,10 @@ enum class Step(val label: String) { BASICS("Basics"), LOOK("Look"), ATTACK("Att
 sealed interface GameStatus {
     data object Missing : GameStatus
     data class Busy(val label: String, val progress: Float?, val canCancel: Boolean) : GameStatus
-    data class Ready(val data: GameData, val folder: File?) : GameStatus
+    /** [apk] is the file to build games from, or null when there are only loose game files. */
+    data class Ready(val data: GameData, val files: GameFiles, val apk: File?, val folder: File?, val isOther: Boolean) : GameStatus {
+        val is32BitOnly = (files as? ApkGameFiles)?.is32BitOnly == true
+    }
     data class Failed(val message: String) : GameStatus
 }
 
@@ -57,6 +60,7 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
         private set
     var export by mutableStateOf<ExportStatus>(ExportStatus.Idle)
         private set
+    var showAdvanced by mutableStateOf(false)
     var notice by mutableStateOf<Notice?>(null)
     var draft by mutableStateOf<Brawler?>(null)
         private set
@@ -65,33 +69,55 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
     private var exportJob: Job? = null
 
     val data: GameData? get() = (game as? GameStatus.Ready)?.data
-    val selected: List<Brawler> get() = brawlers.filter { it.includeInExport }
+
+    /** What will go in the game, and what can't because it uses things this version doesn't have. */
+    val selected: List<Brawler> get() = brawlers.filter { it.includeInExport && problem(it) == null }
+    val leftOut: List<Brawler> get() = brawlers.filter { it.includeInExport && problem(it) != null }
     val canGoBack: Boolean get() = notice != null || screen != Screen.HOME
 
     init {
         scope.launch {
             brawlers = withContext(Dispatchers.IO) { library.load() }
-            useDownloadedGame()
+            openGame()
         }
     }
 
+    fun problem(brawler: Brawler): String? = data?.problems(brawler)?.firstOrNull()
+
     // ---- Base game ----
 
-    fun useDownloadedGame() = gameWork("Opening the game", canCancel = false) {
-        if (library.baseApk.isFile) ready(ApkGameFiles(library.baseApk), null) else GameStatus.Missing
-    }
+    val hasBaseGame: Boolean get() = library.baseApk.isFile
+    val hasOtherGame: Boolean get() = library.otherGame.isFile
+
+    /** Opens whichever game was used last. */
+    private fun openGame() = if (library.usesOtherGame) useOtherGame() else useDownloadedGame()
+
+    fun useDownloadedGame() = gameWork("Opening the game", canCancel = false) { openBaseGame() }
+
+    fun useOtherGame() = gameWork("Opening the game", canCancel = false) { openOtherGame() }
 
     fun downloadGame() = gameWork("Downloading the game", canCancel = true) { progress ->
         BaseGame.download(library.baseApk, progress)
-        ready(ApkGameFiles(library.baseApk), null)
+        openBaseGame()
     }
 
     fun pickGame() {
         scope.launch {
             val picked = platform.openFile("Choose a Brawl Stars v29 APK", listOf("apk", "zip")) ?: return@launch
             gameWork("Copying the game", canCancel = true) { progress ->
-                picked.open().use { BaseGame.import(it, picked.size, library.baseApk, progress) }
-                ready(ApkGameFiles(library.baseApk), null)
+                picked.open().use { BaseGame.import(it, picked.size, library.baseApk, onProgress = progress) }
+                openBaseGame()
+            }
+        }
+    }
+
+    /** Advanced: a different version of the game, or a ZIP of its CSV folders. */
+    fun pickOtherGame() {
+        scope.launch {
+            val picked = platform.openFile("Choose a Brawl Stars APK or a ZIP of its CSV folders", listOf("apk", "zip")) ?: return@launch
+            gameWork("Copying the game", canCancel = true) { progress ->
+                picked.open().use { BaseGame.import(it, picked.size, library.otherGame, anyVersion = true, onProgress = progress) }
+                openOtherGame()
             }
         }
     }
@@ -99,7 +125,10 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
     fun pickGameFolder() {
         scope.launch {
             val folder = platform.openFolder() ?: return@launch
-            gameWork("Reading the folder", canCancel = false) { ready(FolderGameFiles(folder), folder) }
+            gameWork("Reading the folder", canCancel = false) {
+                val files = FolderGameFiles(folder)
+                GameStatus.Ready(GameData.load(files), files, apk = null, folder = folder, isOther = false)
+            }
         }
     }
 
@@ -107,11 +136,22 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
         val job = gameJob
         scope.launch {
             job?.cancel()
-            useDownloadedGame()
+            openGame()
         }
     }
 
-    private fun ready(files: GameFiles, folder: File?) = GameStatus.Ready(GameData.load(files), folder)
+    private fun openBaseGame(): GameStatus {
+        val status = if (hasBaseGame) ready(library.baseApk, isOther = false) else GameStatus.Missing
+        library.usesOtherGame = false
+        return status
+    }
+
+    private fun openOtherGame(): GameStatus = ready(library.otherGame, isOther = true).also { library.usesOtherGame = true }
+
+    private fun ready(file: File, isOther: Boolean): GameStatus {
+        val files = ApkGameFiles(file)
+        return GameStatus.Ready(GameData.load(files), files, apk = file.takeIf { files.isApk }, folder = null, isOther = isOther)
+    }
 
     private fun gameWork(label: String, canCancel: Boolean, work: ((Float) -> Unit) -> GameStatus) {
         val previous = gameJob
@@ -227,16 +267,21 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
         screen = Screen.EXPORT
     }
 
-    fun exportApk() = runExport("BrawlStars-v29-BrawlerMaker.apk", isApk = true) { output, progress ->
-        Exporter.exportApk(library.baseApk, selected, library::readTexture, output, progress)
+    fun exportApk() {
+        val ready = game as? GameStatus.Ready ?: return
+        val apk = ready.apk ?: return
+        val brawlers = selected
+        runExport(if (ready.isOther) "BrawlStars-BrawlerMaker.apk" else "BrawlStars-v29-BrawlerMaker.apk", isApk = true) { output, progress ->
+            Exporter.exportApk(apk, brawlers, library::readTexture, output, progress)
+        }
     }
 
     fun exportFiles() {
         val ready = game as? GameStatus.Ready ?: return
-        val files = ready.folder?.let(::FolderGameFiles) ?: ApkGameFiles(library.baseApk)
+        val brawlers = selected
         runExport("BrawlerMaker-files.zip", isApk = false) { output, _ ->
             output.parentFile?.mkdirs()
-            Exporter.exportFiles(files, selected, library::readTexture, output)
+            Exporter.exportFiles(ready.files, brawlers, library::readTexture, output)
         }
     }
 

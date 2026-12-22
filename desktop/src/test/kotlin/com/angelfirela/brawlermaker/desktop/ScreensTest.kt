@@ -1,6 +1,9 @@
 package com.angelfirela.brawlermaker.desktop
 
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.use
 import com.angelfirela.brawlermaker.core.Brawler
@@ -31,24 +34,31 @@ import java.io.File
 class ScreensTest {
     @get:Rule val temp = TemporaryFolder()
     private val apk = File(System.getenv("BRAWLERMAKER_TEST_APK").orEmpty())
+    private val v14 = File(System.getenv("BRAWLERMAKER_TEST_V14").orEmpty())
+    private var picked = apk
     private val saved = ArrayList<File>()
 
     private inner class FakePlatform(override val storage: File) : Platform {
         override val canInstall = false
         override val canPickFolder = true
-        override suspend fun openFile(title: String, extensions: List<String>) = PickedFile(apk.name, apk.length(), apk::inputStream)
+        override suspend fun openFile(title: String, extensions: List<String>) = PickedFile(picked.name, picked.length(), picked::inputStream)
         override suspend fun saveFile(suggestedName: String, source: File) =
             File(temp.root, suggestedName).also { source.copyTo(it); saved += it }.path
         override fun openUrl(url: String) = Unit
         override fun install(apk: File) = Unit
     }
 
-    private fun shoot(state: AppState, name: String) {
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun shoot(state: AppState, name: String, scrollDown: Boolean = false) {
         val folder = File("build/screens").apply { mkdirs() }
         for ((kind, width, height, density) in listOf(Size("pc", 1180, 800, 1f), Size("phone", 824, 1784, 2f))) {
             ImageComposeScene(width, height, Density(density)) { BrawlerMakerApp(state, "test") }.use { scene ->
                 scene.render(0)
-                val image = scene.render(400_000_000)
+                if (scrollDown) {
+                    scene.sendPointerEvent(PointerEventType.Scroll, Offset(width * 0.6f, height * 0.5f), Offset(0f, 200f))
+                    for (frame in 1..60) scene.render(400_000_000L + frame * 16_000_000)
+                }
+                val image = scene.render(1_400_000_000)
                 File(folder, "$name-$kind.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
         }
@@ -101,6 +111,63 @@ class ScreensTest {
         ui { state.back(); state.share(state.brawlers.first()) }
         waitFor("sharing") { saved.isNotEmpty() }
         assertEquals("Time Master.brawler", saved.single().name)
+    }
+
+    @Test fun `switching to another version and back`() {
+        assumeTrue("no v14 files given", v14.isFile && apk.isFile)
+        val storage = temp.newFolder()
+        lateinit var state: AppState
+        fun start() {
+            ui { state = AppState(FakePlatform(storage), CoroutineScope(Dispatchers.Swing)) }
+            waitFor("startup") { state.game !is GameStatus.Busy }
+        }
+        fun ready() = state.game as? GameStatus.Ready
+        start()
+        ui { state.pickGame() }
+        waitFor("v29") { ready() != null }
+        ui {
+            for (style in listOf("SHELLY attack", "SURGE attack")) {
+                state.newBrawler()
+                val game = state.data!!
+                state.update { copy(name = style.substringBefore(' '), attack = game.skillFrom(game.styles.first { it.label == style }, "", "")) }
+                state.saveDraft()
+            }
+            assertEquals(2, state.selected.size)
+            // The normal button must not swap v29 for something else.
+            picked = v14
+            state.pickGame()
+        }
+        waitFor("the refusal") { state.game is GameStatus.Failed }
+        ui { shoot(state, "a1-refused"); state.pickOtherGame() }
+        waitFor("v14") { ready()?.isOther == true }
+        ui {
+            assertEquals(22, state.data!!.heroes.size)
+            assertEquals(listOf("SHELLY"), state.selected.map { it.name })
+            assertEquals(listOf("SURGE"), state.leftOut.map { it.name })
+            shoot(state, "a2-home-v14")
+            state.showAdvanced = true
+            shoot(state, "a5-advanced")
+            state.showAdvanced = false
+            state.openExport()
+            shoot(state, "a3-export-v14")
+            state.exportFiles()
+        }
+        waitFor("the export") { state.export is ExportStatus.Done }
+        ui {
+            state.back()
+            state.edit(state.brawlers.first())
+            state.step = Step.SUPER
+            shoot(state, "a4-super-v14", scrollDown = true)
+            state.back(); state.back(); state.back(); state.back()
+        }
+        start()
+        ui {
+            assertTrue("the choice is remembered", ready()!!.isOther)
+            state.useDownloadedGame()
+        }
+        waitFor("v29 again") { ready()?.isOther == false }
+        ui { assertEquals(2, state.selected.size); state.useOtherGame() }
+        waitFor("v14 again") { ready()?.isOther == true }
     }
 
     private fun dressedUp(state: AppState): Brawler {

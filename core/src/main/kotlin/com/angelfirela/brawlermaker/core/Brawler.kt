@@ -48,6 +48,8 @@ data class Brawler(
     val customTexture: String? = null,
     val attack: Skill,
     val superSkill: Skill,
+    /** Star power to copy in games that need one, or null for the one that belongs to the attack. */
+    val starPower: String? = null,
     val includeInExport: Boolean = true,
 )
 

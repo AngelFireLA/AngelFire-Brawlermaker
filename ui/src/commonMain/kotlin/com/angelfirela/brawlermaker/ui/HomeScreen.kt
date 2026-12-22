@@ -92,10 +92,14 @@ fun HomeScreen(state: AppState) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GamePanel(state: AppState) {
+private fun GamePanel(state: AppState) = Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
     @Composable
-    fun Sources(primary: String) = FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BrawlButton(primary, state::downloadGame, color = Palette.green)
+    fun AdvancedButton() = BrawlButton(
+        if (state.showAdvanced) "Hide advanced" else "Advanced", { state.showAdvanced = !state.showAdvanced }, color = Palette.panelLight, size = 13.sp, padding = smallPadding,
+    )
+    @Composable
+    fun Sources(primary: String, action: () -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BrawlButton(primary, action, color = Palette.green)
         BrawlButton("Use my own APK", state::pickGame, color = Palette.blue)
     }
     when (val game = state.game) {
@@ -110,28 +114,55 @@ private fun GamePanel(state: AppState) {
                 "Brawler Maker adds your brawlers to Brawl Stars v29 Offline. It only has to be downloaded once (${BaseGame.SIZE_LABEL}).",
                 size = 15.sp,
             )
-            Sources("Download")
+            Sources("Download", state::downloadGame)
+            AdvancedButton()
         }
         is GameStatus.Failed -> Panel(Modifier.fillMaxWidth()) {
             SectionTitle("That didn't work")
             Body(game.message, size = 15.sp, color = Palette.warning)
-            Sources("Try the download again")
-            BrawlButton("Open download page", { state.platform.openUrl(BaseGame.PAGE_URL) }, color = Palette.panelLight, size = 14.sp, padding = smallPadding)
+            // A wrong file never replaces a game that already works, so offer that one first.
+            if (state.hasBaseGame) Sources("Back to v29", state::useDownloadedGame) else Sources("Try the download again", state::downloadGame)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.hasBaseGame) BrawlButton("Download v29 again", state::downloadGame, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
+                BrawlButton("Open download page", { state.platform.openUrl(BaseGame.PAGE_URL) }, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
+                AdvancedButton()
+            }
         }
         is GameStatus.Ready -> FlowRow(
             Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Body(
-                game.folder?.let { "Using the files in ${it.name}" } ?: "Base game ready: ${game.data.heroes.size} brawlers",
+                when {
+                    game.folder != null -> "Using the files in ${game.folder.name}"
+                    game.isOther -> "Using your other version: ${game.data.heroes.size} brawlers"
+                    else -> "Base game ready: ${game.data.heroes.size} brawlers"
+                },
                 color = Color.White, size = 15.sp,
             )
-            BrawlButton("Change APK", state::pickGame, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
-            if (state.platform.canPickFolder) {
-                if (game.folder == null) BrawlButton("Use CSV folder", state::pickGameFolder, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
-                else BrawlButton("Back to the APK", state::useDownloadedGame, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
-            }
+            if (game.folder != null || game.isOther) {
+                BrawlButton("Back to v29", state::useDownloadedGame, color = Palette.yellow, size = 13.sp, padding = smallPadding)
+            } else BrawlButton("Change APK", state::pickGame, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
+            AdvancedButton()
         }
+    }
+    if (state.showAdvanced && state.game !is GameStatus.Busy) AdvancedPanel(state)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdvancedPanel(state: AppState) = Panel(Modifier.fillMaxWidth()) {
+    val isOther = (state.game as? GameStatus.Ready)?.isOther == true
+    SectionTitle("Other game versions")
+    Body(
+        "You can also make brawlers for v14. Bring your own game: an APK that isn't encrypted, or a ZIP of its csv_logic and localization folders.",
+        size = 15.sp,
+    )
+    Body("This is experimental. Other old versions may work too, but only v14 has been looked at.", size = 13.sp)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.hasOtherGame && !isOther) BrawlButton("Use my other version", state::useOtherGame, color = Palette.green, size = 14.sp, padding = smallPadding)
+        BrawlButton(if (state.hasOtherGame) "Choose another file" else "Choose a file", state::pickOtherGame, color = Palette.blue, size = 14.sp, padding = smallPadding)
+        if (state.platform.canPickFolder) BrawlButton("Use a CSV folder", state::pickGameFolder, color = Palette.panelLight, size = 14.sp, padding = smallPadding)
     }
 }
 
@@ -140,7 +171,7 @@ private fun GamePanel(state: AppState) {
 private fun BrawlerCard(state: AppState, brawler: Brawler, modifier: Modifier = Modifier) {
     val card = rememberFeel(enabled = state.data != null, grow = 1.015f)
     val check = rememberFeel(grow = 1.12f)
-    val problem = state.data?.problems(brawler)?.firstOrNull()
+    val problem = state.problem(brawler)
     Panel(modifier.then(card.motion), padding = 12.dp, outline = card.outline()) {
         Row(
             Modifier.fillMaxWidth().then(card.glow).clickable(card.interaction, null, enabled = state.data != null, role = Role.Button, onClickLabel = "Edit") { state.edit(brawler) },

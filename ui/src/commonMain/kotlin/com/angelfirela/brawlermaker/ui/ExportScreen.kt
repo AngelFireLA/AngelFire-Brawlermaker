@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.sp
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExportScreen(state: AppState) = CenteredPage {
-    val folder = (state.game as? GameStatus.Ready)?.folder
+    val game = state.game as? GameStatus.Ready
     when (val export = state.export) {
         ExportStatus.Idle -> {
             Panel(Modifier.fillMaxWidth()) {
@@ -33,9 +33,14 @@ fun ExportScreen(state: AppState) = CenteredPage {
                     Title(brawler.name, size = 18.sp)
                 }
             }
-            state.platform.deviceWarning?.let { Panel(Modifier.fillMaxWidth()) { Body(it, color = Palette.warning, size = 15.sp) } }
+            if (state.leftOut.isNotEmpty()) Panel(Modifier.fillMaxWidth()) {
+                SectionTitle("Left out")
+                Body("These use something this version of the game doesn't have. Edit them to put them in.", size = 15.sp)
+                for (brawler in state.leftOut) Body("${brawler.name}: ${state.problem(brawler)}", color = Palette.warning, size = 14.sp)
+            }
+            state.platform.deviceWarning?.takeIf { game?.is32BitOnly == true }?.let { Panel(Modifier.fillMaxWidth()) { Body(it, color = Palette.warning, size = 15.sp) } }
             Panel(Modifier.fillMaxWidth()) {
-                if (folder == null) {
+                if (game?.apk != null) {
                     BrawlButton("Build the APK", state::exportApk, Modifier.fillMaxWidth(), Palette.green, size = 22.sp)
                     Body("Makes a complete game, signed and ready to install.")
                 }
@@ -68,7 +73,7 @@ fun ExportScreen(state: AppState) = CenteredPage {
                     BrawlButton("Save the APK", { state.saveExport(export) }, Modifier.fillMaxWidth(), Palette.panelLight, size = 15.sp)
                 } else BrawlButton("Save", { state.saveExport(export) }, Modifier.fillMaxWidth(), Palette.green, size = 22.sp)
                 if (export.isApk) Body(
-                    "If Android says the app conflicts with another package, uninstall your current v29 Offline and try again. " +
+                    "If Android says the app conflicts with another package, uninstall your current copy of the game and try again. " +
                         "Games made with Brawler Maker update each other."
                 )
             }

@@ -38,12 +38,18 @@ class SkinOption(val id: String, val label: String, val hero: Hero?, internal va
 
 class ProjectileOption(val id: String, val label: String, val hero: Hero?)
 
+class StarPower(val id: String, val label: String, val hero: Hero, internal val row: CsvRow)
+
 /** Everything the editor offers, read from the base game itself so it always matches it. */
 class GameData private constructor(
     val heroes: List<Hero>,
     val styles: List<SkillStyle>,
     val skins: List<SkinOption>,
     val projectiles: List<ProjectileOption>,
+    /** Only filled for [oldLayout] games, where every brawler must have one. */
+    val starPowers: List<StarPower>,
+    /** Older versions such as v14 describe skins entirely in skins.csv, without skin_confs.csv. */
+    val oldLayout: Boolean,
     internal val files: GameFiles,
     internal val takenNames: Set<String>,
     internal val nextSortOrder: Int,
@@ -52,11 +58,19 @@ class GameData private constructor(
     private val styleById = styles.associateBy { it.id }
     private val skinById = skins.associateBy { it.id }
     private val projectileById = projectiles.associateBy { it.id }
+    private val starPowerById = starPowers.associateBy { it.id }
 
     fun hero(id: String) = heroById[id]
     fun style(id: String) = styleById[id]
     fun skin(id: String) = skinById[id]
     fun projectile(id: String) = projectileById[id]
+
+    /** The star power [brawler] gets, or null when this game doesn't need one. */
+    fun starPowerFor(brawler: Brawler): StarPower? {
+        brawler.starPower?.let { id -> starPowerById[id]?.let { return it } }
+        val hero = style(brawler.attack.style)?.hero
+        return starPowers.firstOrNull { it.hero == hero } ?: starPowers.firstOrNull()
+    }
 
     /**
      * Styles that make sense in a slot. Plain shots work as either; dashes, summons, shields and so on
@@ -108,10 +122,13 @@ class GameData private constructor(
                 add("The chosen $label projectile isn't in this base game.")
             }
         }
+        if (oldLayout && brawler.starPower != null && brawler.starPower !in starPowerById) {
+            add("The chosen star power isn't in this base game.")
+        }
     }
 
     companion object {
-        internal val REQUIRED = mapOf(
+        private val REQUIRED = mapOf(
             "characters" to listOf("Name", "Type", "WeaponSkill", "UltimateSkill", "DefaultSkin", "TID", "IconExportName"),
             "skills" to listOf("Name", "BehaviorType", "Damage", "Projectile"),
             "cards" to listOf("Name", "Target", "Type", "Skill", "Rarity", "TID", "SortOrder"),
@@ -119,12 +136,21 @@ class GameData private constructor(
             "skin_confs" to listOf("Name", "Character", "Model"),
             "projectiles" to listOf("Name"),
         )
+        private val REQUIRED_OLD = REQUIRED - "skin_confs" + ("skins" to listOf("Name", "Character", "Model", "BlueTexture", "RedTexture"))
+
+        /** Freshly parsed copies of every table the app works with. */
+        internal fun tables(files: GameFiles): Map<String, CsvTable> =
+            (if (hasOldLayout(files)) REQUIRED_OLD else REQUIRED).mapValues { (name, columns) -> table(files, name, columns) }
+
+        private fun hasOldLayout(files: GameFiles) = files.read("csv_logic/skin_confs.csv") == null &&
+            files.read("csv_logic/skins.csv")?.let { CsvTable(it).has("Character") } == true
 
         fun load(files: GameFiles): GameData {
-            val tables = REQUIRED.mapValues { (name, _) -> table(files, name) }
+            val tables = tables(files)
+            val oldLayout = "skin_confs" !in tables
             val characters = tables.getValue("characters")
             val skills = tables.getValue("skills").rows.associateBy { it.name }
-            val confs = tables.getValue("skin_confs").rows.associateBy { it.name }
+            val confs = tables[if (oldLayout) "skins" else "skin_confs"]!!.rows.associateBy { it.name }
             val texts = files.read("localization/texts.csv")?.let(::CsvTable)?.rows
                 ?.associate { it.name to it.cells.getOrElse(1) { "" } }.orEmpty()
 
@@ -174,17 +200,21 @@ class GameData private constructor(
                 owner[it.name] ?: ProjectileOption(it.name, humanize(it.name.removeSuffix("Projectile")), null)
             }.sortedBy { option -> heroes.indexOf(option.hero).let { if (it < 0) Int.MAX_VALUE else it } }
 
+            val starPowers = if (!oldLayout) emptyList() else tables.getValue("cards").rows.filter { it["MetaType"] == "4" }.mapNotNull { row ->
+                heroById[row["Target"]]?.let { StarPower(row.name, texts[row["TID"]]?.takeIf(String::isNotBlank) ?: humanize(row["Type"]), it, row) }
+            }
+
             val taken = tables.values.flatMapTo(HashSet()) { t -> t.rows.map { it.name.lowercase() } }
             val lastSort = tables.getValue("cards").rows.maxOfOrNull { it.int("SortOrder") } ?: 0
-            return GameData(heroes, styles, skins, projectiles, files, taken, lastSort + 1)
+            return GameData(heroes, styles, skins, projectiles, starPowers, oldLayout, files, taken, lastSort + 1)
         }
 
-        internal fun table(files: GameFiles, name: String): CsvTable {
+        private fun table(files: GameFiles, name: String, required: List<String>): CsvTable {
             val bytes = files.read("csv_logic/$name.csv")
                 ?: throw BrawlerMakerException("This doesn't look like a Brawl Stars game: csv_logic/$name.csv is missing.")
             val table = CsvTable(bytes)
-            val missing = REQUIRED[name].orEmpty().filterNot(table::has)
-            if (missing.size == REQUIRED[name].orEmpty().size) {
+            val missing = required.filterNot(table::has)
+            if (missing.size == required.size) {
                 throw BrawlerMakerException(
                     "The game's CSV files are compressed or encrypted. Use a modded/offline APK, not the official one."
                 )

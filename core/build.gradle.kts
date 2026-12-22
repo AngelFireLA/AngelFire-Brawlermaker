@@ -21,6 +21,7 @@ dependencies {
 tasks.test {
     // Tests against the real game are skipped unless this points at a v29 APK.
     environment("BRAWLERMAKER_TEST_APK", providers.gradleProperty("testApk").orNull ?: "")
+    environment("BRAWLERMAKER_TEST_V14", providers.gradleProperty("testV14").orNull ?: "")
     maxHeapSize = "1g"
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }

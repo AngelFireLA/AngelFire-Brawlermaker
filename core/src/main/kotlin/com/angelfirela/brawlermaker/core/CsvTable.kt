@@ -4,13 +4,15 @@ package com.angelfirela.brawlermaker.core
  * One of the game's CSV tables: a header row, a row of column types, then data.
  *
  * The original bytes are never rewritten. New rows are only ever appended, using the newline style
- * the file already has, because the game's tables mix CRLF/LF and quoted/unquoted cells.
+ * and quoting style the file already has, because the game's tables mix CRLF/LF and quoted/unquoted cells.
  */
 class CsvTable(private val original: ByteArray) {
     val columns: List<String>
     val rows: List<CsvRow>
     private val index: Map<String, Int>
     private val newline: String
+    /** Columns whose cells get quotes even when they don't need them: the text ones, in files that do so. */
+    private val quoted: List<Boolean>
     private val appended = StringBuilder()
 
     init {
@@ -19,6 +21,7 @@ class CsvTable(private val original: ByteArray) {
         val parsed = parseCsv(text)
         columns = parsed.firstOrNull().orEmpty()
         index = columns.withIndex().associate { (i, name) -> name to i }
+        quoted = if (text.startsWith('"')) parsed.getOrNull(1).orEmpty().map { !it.equals("int", ignoreCase = true) } else emptyList()
         rows = parsed.drop(2).filter { cells -> cells.any(String::isNotEmpty) }.map { CsvRow(index, it) }
     }
 
@@ -32,7 +35,7 @@ class CsvTable(private val original: ByteArray) {
     }
 
     fun appendCells(cells: List<String>) {
-        cells.joinTo(appended, ",") { escape(it) }
+        cells.withIndex().joinTo(appended, ",") { (i, cell) -> escape(cell, quoted.getOrElse(i) { false }) }
         appended.append(newline)
     }
 
@@ -43,8 +46,8 @@ class CsvTable(private val original: ByteArray) {
         return original + ((if (needsNewline) newline else "") + appended).toByteArray(Charsets.UTF_8)
     }
 
-    private fun escape(cell: String): String =
-        if (cell.any { it == ',' || it == '"' || it == '\n' || it == '\r' } || cell != cell.trim()) {
+    private fun escape(cell: String, quote: Boolean): String =
+        if ((quote && cell.isNotEmpty()) || cell.any { it == ',' || it == '"' || it == '\n' || it == '\r' } || cell != cell.trim()) {
             "\"" + cell.replace("\"", "\"\"") + "\""
         } else cell
 }

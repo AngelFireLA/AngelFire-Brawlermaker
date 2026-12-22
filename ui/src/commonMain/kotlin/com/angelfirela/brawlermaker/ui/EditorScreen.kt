@@ -1,0 +1,333 @@
+package com.angelfirela.brawlermaker.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.angelfirela.brawlermaker.core.Brawler
+import com.angelfirela.brawlermaker.core.GameData
+import com.angelfirela.brawlermaker.core.Limits
+import com.angelfirela.brawlermaker.core.Rarity
+import com.angelfirela.brawlermaker.core.Skill
+import com.angelfirela.brawlermaker.core.SkinOption
+import com.angelfirela.brawlermaker.core.rangeInTiles
+import com.angelfirela.brawlermaker.core.speedInTilesPerSecond
+import com.angelfirela.brawlermaker.ui.res.Res
+import com.angelfirela.brawlermaker.ui.res.stat_attack
+import com.angelfirela.brawlermaker.ui.res.stat_health
+import com.angelfirela.brawlermaker.ui.res.stat_super
+import com.angelfirela.brawlermaker.ui.res.stat_utility
+import kotlin.math.roundToInt
+
+private val smallPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+
+@Composable
+fun EditorScreen(state: AppState) {
+    val game = state.data ?: return
+    val brawler = state.draft ?: return
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 860.dp
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            StepTabs(state)
+            Row(
+                Modifier.weight(1f).widthIn(max = 1120.dp).fillMaxWidth().padding(horizontal = if (wide) 16.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (wide) PreviewCard(brawler, game, Modifier.width(300.dp).padding(top = 8.dp))
+                AnimatedContent(
+                    state.step, Modifier.weight(1f).fillMaxHeight(),
+                    transitionSpec = {
+                        val direction = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(220)) { it / 8 * direction } + fadeIn(tween(180)))
+                            .togetherWith(slideOutHorizontally(tween(220)) { -it / 8 * direction } + fadeOut(tween(110)))
+                    },
+                ) { step ->
+                    // Each step has its own scroll position, so it always starts at the top.
+                    val scroll = rememberScrollState()
+                    Box(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = 8.dp, end = scrollbarSpace),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            when (step) {
+                                Step.BASICS -> Basics(state, brawler)
+                                Step.LOOK -> Look(state, brawler, game)
+                                Step.ATTACK -> SkillEditor(brawler.attack, false, brawler, game) { state.update { copy(attack = it) } }
+                                Step.SUPER -> SkillEditor(brawler.superSkill, true, brawler, game) { state.update { copy(superSkill = it) } }
+                                Step.REVIEW -> Review(brawler, game, showCard = !wide)
+                            }
+                        }
+                        EdgeScrollbar(scroll)
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().background(Palette.panel).padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            ) {
+                BrawlButton(if (state.step == Step.BASICS) "Cancel" else "Back", state::back, color = Palette.grey)
+                if (state.step != Step.REVIEW) BrawlButton("Next", { state.step = Step.entries[state.step.ordinal + 1] }, color = Palette.yellow)
+                else BrawlButton("Save brawler", state::saveDraft, color = Palette.green, enabled = brawler.name.isNotBlank())
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepTabs(state: AppState) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        for (step in Step.entries) {
+            val active = step == state.step
+            val shape = remember { Slanted(6.dp) }
+            val feel = rememberFeel()
+            val color by animateColorAsState(if (active) Palette.yellow else Palette.panelLight, tween(150))
+            Box(
+                feel.motion.clip(shape).background(if (feel.showRing) Color.White else Palette.ink).padding(2.5.dp).clip(shape)
+                    .background(color).then(feel.glow)
+                    .selectable(active, feel.interaction, null, role = Role.Tab) { state.step = step }
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
+            ) { Title(step.label, size = 14.sp) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Basics(state: AppState, brawler: Brawler) {
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Who are they?")
+        TextInput("Name", brawler.name, { state.update { copy(name = it) } }, "Time Master", Limits.NAME_LENGTH)
+        TextInput("Class", brawler.title, { state.update { copy(title = it) } }, "Fighter, Sharpshooter, Support...", Limits.TITLE_LENGTH)
+        TextInput("Description", brawler.description, { state.update { copy(description = it) } }, "What's their story?", Limits.TEXT_LENGTH, multiline = true)
+    }
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Rarity")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (rarity in Rarity.entries) {
+                val active = rarity == brawler.rarity
+                val shape = RoundedCornerShape(8.dp)
+                val feel = rememberFeel()
+                Box(
+                    feel.motion.clip(shape).background(rarity.color).then(feel.glow).border(3.dp, feel.outline(if (active) Color.White else Palette.ink), shape)
+                        .selectable(active, feel.interaction, null, role = Role.RadioButton) { state.update { copy(rarity = rarity) } }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                ) { Title(rarity.label, size = 16.sp) }
+            }
+        }
+    }
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Stats")
+        NumberInput(
+            "Health", brawler.health, { state.update { copy(health = it) } }, 1000..10000, Limits.health, 100, icon = Res.drawable.stat_health,
+        )
+        NumberInput(
+            "Speed", brawler.speed, { state.update { copy(speed = it) } }, 300..1500, Limits.speed, 10, icon = Res.drawable.stat_utility,
+            hint = "${oneDecimal(speedInTilesPerSecond(brawler.speed))} tiles/s",
+        )
+        Body("Most brawlers have a speed of 720. Fast ones like Crow have 820.", size = 13.sp)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Look(state: AppState, brawler: Brawler, game: GameData) {
+    var picker by remember { mutableStateOf<String?>(null) }
+    val model = game.skin(brawler.model)
+    val mixed = brawler.customTexture != null || brawler.texture != brawler.model
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("3D model")
+        ChoiceRow("Skin", model?.label ?: brawler.model, model?.hero?.let { "Moves and sounds like ${it.name}" }, model?.hero?.icon, brawler.rarity.color, { picker = "model" })
+        NumberInput("Size", brawler.size, { state.update { copy(size = it) } }, 50..300, Limits.size, 2, hint = "${(brawler.size / 1.16f).roundToInt()}%")
+    }
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Portrait")
+        val hero = game.hero(brawler.portrait)
+        ChoiceRow("Icon in menus", hero?.name ?: brawler.portrait, null, hero?.icon, brawler.rarity.color, { picker = "portrait" })
+    }
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Texture")
+        Body(
+            when {
+                brawler.customTexture != null -> "Using your imported ${brawler.customTexture!!.substringAfterLast('.').uppercase()} file."
+                mixed -> "Using the texture of ${game.skin(brawler.texture)?.label ?: brawler.texture}."
+                else -> "Using the skin's own texture. A different one only looks right if it was made for the same model."
+            }, size = 14.sp,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BrawlButton("From another skin", { picker = "texture" }, size = 14.sp, padding = smallPadding)
+            BrawlButton("Import file", state::importTexture, size = 14.sp, padding = smallPadding)
+            if (mixed) BrawlButton("Reset", { state.update { copy(texture = this.model, customTexture = null) } }, color = Palette.red, size = 14.sp, padding = smallPadding)
+        }
+    }
+    when (picker) {
+        "model" -> SkinPicker("Choose a model", game, brawler.model, { picker = null }) { skin ->
+            state.update {
+                val hero = skin.hero
+                copy(
+                    model = skin.id,
+                    texture = if (mixed) texture else skin.id,
+                    // Keep the portrait in step with the model until the user picks one of their own.
+                    portrait = if (hero != null && portrait == model?.hero?.id) hero.id else portrait,
+                )
+            }
+        }
+        "texture" -> SkinPicker("Choose a texture", game, brawler.texture, { picker = null }) { state.update { copy(texture = it.id, customTexture = null) } }
+        "portrait" -> PickerDialog(
+            "Choose a portrait", remember(game) { game.heroes.map { Choice(it.id, it.name, null, it.icon) } }, brawler.portrait,
+            { state.update { copy(portrait = it) }; picker = null }, { picker = null },
+        )
+    }
+}
+
+@Composable
+private fun SkinPicker(title: String, game: GameData, selected: String, onDismiss: () -> Unit, onPick: (SkinOption) -> Unit) {
+    val choices = remember(game) {
+        game.skins.sortedBy { skin -> game.heroes.indexOf(skin.hero).let { if (it < 0) Int.MAX_VALUE else it } }
+            .map { Choice(it.id, it.label, it.hero?.name ?: "Pets and others", it.hero?.icon) }
+    }
+    PickerDialog(title, choices, selected, { id -> game.skin(id)?.let(onPick); onDismiss() }, onDismiss)
+}
+
+@Composable
+private fun SkillEditor(skill: Skill, isSuper: Boolean, brawler: Brawler, game: GameData, onChange: (Skill) -> Unit) {
+    var picker by remember { mutableStateOf<String?>(null) }
+    val style = game.style(skill.style)
+    val word = if (isSuper) "super" else "attack"
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle(if (isSuper) "Super" else "Main attack")
+        ChoiceRow("Works like", style?.label ?: skill.style, style?.summary, style?.hero?.icon, brawler.rarity.color, { picker = "style" })
+        if (style?.firesProjectiles == true) {
+            val projectile = game.projectile(skill.projectile ?: style.projectile)
+            ChoiceRow(
+                "Projectile", projectile?.label ?: skill.projectile.orEmpty(), if (skill.projectile == null) "The $word's own" else null,
+                projectile?.hero?.icon, brawler.rarity.color, { picker = "projectile" },
+            )
+            AttackPreview(skill, style, game.hero(brawler.portrait)?.icon, brawler.rarity.color)
+        } else Body("This one doesn't fire normal projectiles, so there's less to change.", size = 13.sp)
+    }
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Name")
+        TextInput("Name", skill.name, { onChange(skill.copy(name = it)) }, if (isSuper) "Infinite Bouncing" else "Time Disease", Limits.NAME_LENGTH)
+        TextInput("Description", skill.description, { onChange(skill.copy(description = it)) }, "What does it do?", Limits.TEXT_LENGTH, multiline = true)
+    }
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Numbers")
+        NumberInput(
+            "Damage", skill.damage, { onChange(skill.copy(damage = it)) }, 0..5000, Limits.damage, 20,
+            icon = if (isSuper) Res.drawable.stat_super else Res.drawable.stat_attack, hint = if (skill.projectiles > 1 && style?.firesProjectiles == true) "per projectile" else null,
+        )
+        NumberInput("Range", skill.range, { onChange(skill.copy(range = it)) }, 1..60, Limits.range, 1, hint = "${oneDecimal(rangeInTiles(skill.range))} tiles")
+        if (style?.firesProjectiles == true) {
+            NumberInput(
+                "Projectiles", skill.projectiles, { onChange(skill.copy(projectiles = it)) }, Limits.projectiles, Limits.projectiles, 1,
+                hint = if (style.volleys > 1) "in each of ${style.volleys} shots" else "at once",
+            )
+            NumberInput("Spread", skill.spread, { onChange(skill.copy(spread = it)) }, 0..359, Limits.spread, 5, hint = "width of the cone")
+        }
+        if (!isSuper) {
+            NumberInput("Reload", skill.reloadMs, { onChange(skill.copy(reloadMs = it)) }, 100..4900, Limits.reloadMs, 50, hint = "${oneDecimal(skill.reloadMs / 1000f)} s per ammo")
+            NumberInput("Ammo", skill.ammo, { onChange(skill.copy(ammo = it)) }, Limits.ammo, Limits.ammo, 1)
+        }
+    }
+    when (picker) {
+        "style" -> PickerDialog(
+            "Choose how it works", remember(game, isSuper) { game.stylesFor(isSuper).map { Choice(it.id, it.label, it.summary, it.hero.icon) } }, skill.style,
+            { id -> game.style(id)?.let { onChange(game.skillFrom(it, skill.name, skill.description)) }; picker = null }, { picker = null },
+        )
+        "projectile" -> PickerDialog(
+            "Choose a projectile", remember(game) { game.projectiles.map { Choice(it.id, it.label, it.hero?.name ?: "Other", it.hero?.icon) } },
+            skill.projectile ?: style?.projectile,
+            { id -> onChange(skill.copy(projectile = id.takeIf { it != style?.projectile })); picker = null }, { picker = null },
+        )
+    }
+}
+
+@Composable
+private fun Review(brawler: Brawler, game: GameData, showCard: Boolean) {
+    if (showCard) PreviewCard(brawler, game, Modifier.fillMaxWidth())
+    val problems = game.problems(brawler)
+    if (problems.isNotEmpty()) Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Before you save")
+        problems.forEach { Body(it, color = Palette.warning, size = 15.sp) }
+    }
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Summary")
+        Line("Class", brawler.title.ifBlank { "Custom brawler" })
+        Line("Description", brawler.description.ifBlank { "None" })
+        Line("Model", game.skin(brawler.model)?.label ?: brawler.model)
+    }
+    for ((label, skill) in listOf("Attack" to brawler.attack, "Super" to brawler.superSkill)) Panel(Modifier.fillMaxWidth()) {
+        SectionTitle(skill.name.ifBlank { label })
+        val style = game.style(skill.style)
+        Line("Works like", style?.label ?: skill.style)
+        if (skill.projectile != null && style?.firesProjectiles == true) Line("Projectile", game.projectile(skill.projectile!!)?.label ?: skill.projectile!!)
+        Line("Damage", if (skill.projectiles > 1 && style?.firesProjectiles == true) "${skill.damage} × ${skill.projectiles}" else "${skill.damage}")
+        Line("Range", "${oneDecimal(rangeInTiles(skill.range))} tiles")
+        if (label == "Attack") Line("Reload", "${oneDecimal(skill.reloadMs / 1000f)} s, ${skill.ammo} ammo")
+    }
+}
+
+@Composable
+private fun Line(label: String, value: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Body(label, Modifier.width(96.dp), size = 14.sp)
+    Body(value, Modifier.weight(1f), color = Color.White, size = 14.sp)
+}
+
+@Composable
+fun PreviewCard(brawler: Brawler, game: GameData, modifier: Modifier = Modifier) {
+    Panel(modifier) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Portrait(game.hero(brawler.portrait)?.icon, 150.dp, brawler.rarity.color)
+            Title(brawler.name.ifBlank { "New brawler" }, size = 26.sp, align = TextAlign.Center, maxLines = 2)
+            Title(brawler.rarity.label, size = 16.sp, color = brawler.rarity.color)
+            if (brawler.title.isNotBlank()) Body(brawler.title, align = TextAlign.Center)
+        }
+        Line("Health", "${brawler.health}")
+        Line("Speed", "${oneDecimal(speedInTilesPerSecond(brawler.speed))} tiles/s")
+        Line("Attack", game.style(brawler.attack.style)?.label.orEmpty())
+        Line("Super", game.style(brawler.superSkill.style)?.label.orEmpty())
+    }
+}
+
+private fun oneDecimal(value: Float) = ((value * 10).roundToInt() / 10.0).toString()

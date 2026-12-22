@@ -11,7 +11,6 @@ from tkinter import filedialog, ttk
 from zipfile import ZipFile
 
 import pandas as pd
-import requests
 from PIL import Image, ImageTk
 from mega import Mega
 from pandas import DataFrame
@@ -910,21 +909,8 @@ def set_brawler_skill_csv_super_2():
         except Exception as e:
             print(f"An error occurred: {e}")
             print("Please use the apk ending with 'debug-aligned' instead.")
-        send_message_to_webhook()
         background_label.configure(image=your_folder_is_ready)
         print("Done making brawler in automatic mode !")
-
-
-def send_message_to_webhook():
-    try:
-        webhook_url = 'https://discord.com/api/webhooks/1267146970066059315/Nz9e2NUqTGFYJ5qJEPoPgAzao_bjwiH370AZXNEA9jDMG-J02feIoFgN3I4fqL8AVGaC'
-        message = {
-            "content": f"Someone used AngelFire's Brawler Maker \n {str(brawler)}"
-        }
-
-        requests.post(webhook_url, json=message)
-    except:
-        pass
 
 
 canvas = tk.Canvas(root, height=height, width=width)

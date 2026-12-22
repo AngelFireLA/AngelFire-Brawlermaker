@@ -1,0 +1,315 @@
+package com.angelfirela.brawlermaker.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.angelfirela.brawlermaker.core.ApkGameFiles
+import com.angelfirela.brawlermaker.core.BaseGame
+import com.angelfirela.brawlermaker.core.Brawler
+import com.angelfirela.brawlermaker.core.BrawlerMakerException
+import com.angelfirela.brawlermaker.core.ExportStage
+import com.angelfirela.brawlermaker.core.Exporter
+import com.angelfirela.brawlermaker.core.FolderGameFiles
+import com.angelfirela.brawlermaker.core.GameData
+import com.angelfirela.brawlermaker.core.GameFiles
+import com.angelfirela.brawlermaker.core.Library
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+enum class Screen { HOME, EDITOR, EXPORT, ABOUT }
+
+enum class Step(val label: String) { BASICS("Basics"), LOOK("Look"), ATTACK("Attack"), SUPER("Super"), REVIEW("Review") }
+
+sealed interface GameStatus {
+    data object Missing : GameStatus
+    data class Busy(val label: String, val progress: Float?, val canCancel: Boolean) : GameStatus
+    data class Ready(val data: GameData, val folder: File?) : GameStatus
+    data class Failed(val message: String) : GameStatus
+}
+
+sealed interface ExportStatus {
+    data object Idle : ExportStatus
+    data class Running(val stage: ExportStage, val progress: Float?) : ExportStatus
+    data class Done(val file: File, val isApk: Boolean) : ExportStatus
+    data class Failed(val message: String) : ExportStatus
+}
+
+class Notice(val title: String, val text: String, val confirm: String? = null, val onConfirm: () -> Unit = {})
+
+/** All app state and actions. Must be used from the main thread; slow work moves itself off it. */
+class AppState(val platform: Platform, private val scope: CoroutineScope) {
+    val library = Library(platform.storage)
+
+    var screen by mutableStateOf(Screen.HOME)
+        private set
+    var step by mutableStateOf(Step.BASICS)
+    var brawlers by mutableStateOf(emptyList<Brawler>())
+        private set
+    var game by mutableStateOf<GameStatus>(GameStatus.Busy("Loading", null, canCancel = false))
+        private set
+    var export by mutableStateOf<ExportStatus>(ExportStatus.Idle)
+        private set
+    var notice by mutableStateOf<Notice?>(null)
+    var draft by mutableStateOf<Brawler?>(null)
+        private set
+    private var original: Brawler? = null
+    private var gameJob: Job? = null
+    private var exportJob: Job? = null
+
+    val data: GameData? get() = (game as? GameStatus.Ready)?.data
+    val selected: List<Brawler> get() = brawlers.filter { it.includeInExport }
+    val canGoBack: Boolean get() = notice != null || screen != Screen.HOME
+
+    init {
+        scope.launch {
+            brawlers = withContext(Dispatchers.IO) { library.load() }
+            useDownloadedGame()
+        }
+    }
+
+    // ---- Base game ----
+
+    fun useDownloadedGame() = gameWork("Opening the game", canCancel = false) {
+        if (library.baseApk.isFile) ready(ApkGameFiles(library.baseApk), null) else GameStatus.Missing
+    }
+
+    fun downloadGame() = gameWork("Downloading the game", canCancel = true) { progress ->
+        BaseGame.download(library.baseApk, progress)
+        ready(ApkGameFiles(library.baseApk), null)
+    }
+
+    fun pickGame() {
+        scope.launch {
+            val picked = platform.openFile("Choose a Brawl Stars v29 APK", listOf("apk", "zip")) ?: return@launch
+            gameWork("Copying the game", canCancel = true) { progress ->
+                picked.open().use { BaseGame.import(it, picked.size, library.baseApk, progress) }
+                ready(ApkGameFiles(library.baseApk), null)
+            }
+        }
+    }
+
+    fun pickGameFolder() {
+        scope.launch {
+            val folder = platform.openFolder() ?: return@launch
+            gameWork("Reading the folder", canCancel = false) { ready(FolderGameFiles(folder), folder) }
+        }
+    }
+
+    fun cancelGameWork() {
+        val job = gameJob
+        scope.launch {
+            job?.cancel()
+            useDownloadedGame()
+        }
+    }
+
+    private fun ready(files: GameFiles, folder: File?) = GameStatus.Ready(GameData.load(files), folder)
+
+    private fun gameWork(label: String, canCancel: Boolean, work: ((Float) -> Unit) -> GameStatus) {
+        val previous = gameJob
+        gameJob = scope.launch {
+            game = GameStatus.Busy(label, null, canCancel)
+            previous?.cancelAndJoin()
+            platform.keepAwake(true)
+            try {
+                game = withContext(Dispatchers.IO) {
+                    work { progress ->
+                        ensureActive()
+                        game = GameStatus.Busy(label, progress, canCancel)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                game = GameStatus.Failed(describe(e))
+            } finally {
+                platform.keepAwake(false)
+            }
+        }
+    }
+
+    // ---- Brawlers ----
+
+    fun newBrawler() {
+        val game = data ?: return
+        edit(game.newBrawler(), isNew = true)
+    }
+
+    fun edit(brawler: Brawler, isNew: Boolean = false) {
+        if (data == null) return
+        original = brawler.takeUnless { isNew }
+        draft = brawler
+        step = Step.BASICS
+        screen = Screen.EDITOR
+    }
+
+    fun update(change: Brawler.() -> Brawler) {
+        draft = draft?.change()
+    }
+
+    fun saveDraft() {
+        val brawler = draft ?: return
+        if (store(brawler.copy(name = brawler.name.trim()))) {
+            draft = null
+            screen = Screen.HOME
+        }
+    }
+
+    fun toggle(brawler: Brawler) {
+        store(brawler.copy(includeInExport = !brawler.includeInExport))
+    }
+
+    fun duplicate(brawler: Brawler) {
+        store(brawler.copy(id = UUID.randomUUID().toString(), name = brawler.name + " 2"))
+    }
+
+    fun delete(brawler: Brawler) {
+        notice = Notice("Delete ${brawler.name}?", "This can't be undone.", "Delete") {
+            library.delete(brawler)
+            brawlers = brawlers.filterNot { it.id == brawler.id }
+        }
+    }
+
+    fun share(brawler: Brawler) = guarded {
+        val name = brawler.name.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "brawler" }
+        val file = File(library.exports, "$name.${Library.SHARE_EXTENSION}")
+        withContext(Dispatchers.IO) {
+            file.parentFile?.mkdirs()
+            file.writeBytes(library.toShareFile(brawler))
+        }
+        try {
+            platform.saveFile(file.name, file)?.let {
+                notice = Notice("Saved", "Send $it to a friend. They can open it with Import.")
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    fun importBrawler() = guarded {
+        val picked = platform.openFile("Choose a .brawler file", listOf(Library.SHARE_EXTENSION)) ?: return@guarded
+        val brawler = withContext(Dispatchers.IO) { library.importShared(picked.readLimited()) }
+        brawlers = brawlers + brawler
+    }
+
+    fun importTexture() = guarded {
+        val picked = platform.openFile("Choose a texture", Library.TEXTURE_TYPES) ?: return@guarded
+        val name = withContext(Dispatchers.IO) { library.importTexture(picked.name, picked.readLimited()) }
+        update { copy(customTexture = name) }
+    }
+
+    private fun PickedFile.readLimited(): ByteArray {
+        if (size > MAX_IMPORT) throw BrawlerMakerException("That file is too big.")
+        return open().use { it.readBytes() }
+    }
+
+    private fun store(brawler: Brawler): Boolean = try {
+        library.save(brawler)
+        brawlers = if (brawlers.any { it.id == brawler.id }) brawlers.map { if (it.id == brawler.id) brawler else it } else brawlers + brawler
+        true
+    } catch (e: Exception) {
+        notice = Notice("Couldn't save", describe(e))
+        false
+    }
+
+    // ---- Export ----
+
+    fun openExport() {
+        if (exportJob?.isActive != true) export = ExportStatus.Idle
+        screen = Screen.EXPORT
+    }
+
+    fun exportApk() = runExport("BrawlStars-v29-BrawlerMaker.apk", isApk = true) { output, progress ->
+        Exporter.exportApk(library.baseApk, selected, library::readTexture, output, progress)
+    }
+
+    fun exportFiles() {
+        val ready = game as? GameStatus.Ready ?: return
+        val files = ready.folder?.let(::FolderGameFiles) ?: ApkGameFiles(library.baseApk)
+        runExport("BrawlerMaker-files.zip", isApk = false) { output, _ ->
+            output.parentFile?.mkdirs()
+            Exporter.exportFiles(files, selected, library::readTexture, output)
+        }
+    }
+
+    fun saveExport(done: ExportStatus.Done) = guarded {
+        platform.saveFile(done.file.name, done.file)?.let { notice = Notice("Saved", it) }
+    }
+
+    fun install(done: ExportStatus.Done) = guarded { platform.install(done.file) }
+
+    private fun runExport(name: String, isApk: Boolean, work: (File, (ExportStage, Float?) -> Unit) -> Unit) {
+        if (exportJob?.isActive == true) return
+        export = ExportStatus.Running(ExportStage.BUILDING, null)
+        exportJob = scope.launch {
+            platform.keepAwake(true)
+            try {
+                val output = File(library.exports, name)
+                withContext(Dispatchers.IO) { work(output) { stage, progress -> export = ExportStatus.Running(stage, progress) } }
+                export = ExportStatus.Done(output, isApk)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                export = ExportStatus.Failed(describe(e))
+            } finally {
+                platform.keepAwake(false)
+            }
+        }
+    }
+
+    // ---- Navigation ----
+
+    fun openAbout() { screen = Screen.ABOUT }
+
+    fun back() {
+        when {
+            notice != null -> notice = null
+            screen == Screen.EDITOR && step != Step.BASICS -> step = Step.entries[step.ordinal - 1]
+            screen == Screen.EDITOR -> closeEditor()
+            // An export keeps running; its screen simply can't be left until it's finished.
+            screen == Screen.EXPORT && export is ExportStatus.Running -> Unit
+            else -> screen = Screen.HOME
+        }
+    }
+
+    fun closeEditor() {
+        val untouched = draft == original || (original == null && draft?.name.isNullOrBlank())
+        if (untouched) leaveEditor() else {
+            notice = Notice("Discard changes?", "Your changes to this brawler haven't been saved.", "Discard", ::leaveEditor)
+        }
+    }
+
+    private fun leaveEditor() {
+        draft = null
+        screen = Screen.HOME
+    }
+
+    private fun guarded(work: suspend () -> Unit) {
+        scope.launch {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = Notice("Something went wrong", describe(e))
+            }
+        }
+    }
+
+    private fun describe(e: Exception): String = when (e) {
+        is BrawlerMakerException -> e.message.orEmpty()
+        else -> e.message?.takeIf(String::isNotBlank) ?: e::class.java.simpleName
+    }
+
+    private companion object {
+        const val MAX_IMPORT = 64L * 1024 * 1024
+    }
+}

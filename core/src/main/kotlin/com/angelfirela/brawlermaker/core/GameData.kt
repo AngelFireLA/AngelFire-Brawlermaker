@@ -1,0 +1,241 @@
+package com.angelfirela.brawlermaker.core
+
+/** A playable character found in the base game. */
+class Hero(
+    val id: String,
+    val name: String,
+    /** e.g. `hero_icon_shelly`. */
+    val icon: String,
+    val weapon: String,
+    val ulti: String,
+    val defaultSkin: String,
+    internal val row: CsvRow,
+)
+
+/** An existing attack or super that a new one can be modelled on. */
+class SkillStyle(
+    val id: String,
+    val label: String,
+    val hero: Hero,
+    val isSuper: Boolean,
+    val projectile: String,
+    val damage: Int,
+    val range: Int,
+    val spread: Int,
+    val projectiles: Int,
+    val reloadMs: Int,
+    val ammo: Int,
+    /** True for plain shots. Dashes, shields, summons and so on ignore projectile settings. */
+    val firesProjectiles: Boolean,
+    /** Shots fired one after another by a single press, and the delay between them. */
+    val volleys: Int,
+    val volleyDelayMs: Int,
+    val summary: String,
+    internal val row: CsvRow,
+)
+
+class SkinOption(val id: String, val label: String, val hero: Hero?, internal val row: CsvRow, internal val conf: CsvRow)
+
+class ProjectileOption(val id: String, val label: String, val hero: Hero?)
+
+/** Everything the editor offers, read from the base game itself so it always matches it. */
+class GameData private constructor(
+    val heroes: List<Hero>,
+    val styles: List<SkillStyle>,
+    val skins: List<SkinOption>,
+    val projectiles: List<ProjectileOption>,
+    internal val files: GameFiles,
+    internal val takenNames: Set<String>,
+    internal val nextSortOrder: Int,
+) {
+    private val heroById = heroes.associateBy { it.id }
+    private val styleById = styles.associateBy { it.id }
+    private val skinById = skins.associateBy { it.id }
+    private val projectileById = projectiles.associateBy { it.id }
+
+    fun hero(id: String) = heroById[id]
+    fun style(id: String) = styleById[id]
+    fun skin(id: String) = skinById[id]
+    fun projectile(id: String) = projectileById[id]
+
+    /**
+     * Styles that make sense in a slot. Plain shots work as either; dashes, summons, shields and so on
+     * stay in the slot the game made them for.
+     */
+    fun stylesFor(isSuper: Boolean) = styles.filter { it.isSuper == isSuper || it.firesProjectiles }
+
+    val defaultHero: Hero get() = heroById["ShotgunGirl"] ?: heroes.first()
+
+    fun skillFrom(style: SkillStyle, name: String, description: String) = Skill(
+        name = name,
+        description = description,
+        style = style.id,
+        damage = style.damage,
+        range = style.range,
+        spread = style.spread,
+        projectiles = style.projectiles,
+        reloadMs = style.reloadMs,
+        ammo = style.ammo,
+    ).coerced()
+
+    fun newBrawler(): Brawler {
+        val hero = defaultHero
+        return Brawler(
+            name = "",
+            description = "",
+            title = "",
+            rarity = Rarity.RARE,
+            portrait = hero.id,
+            health = hero.row.int("Hitpoints", 4000),
+            speed = hero.row.int("Speed", 720),
+            size = hero.row.int("Scale", 116),
+            model = hero.defaultSkin,
+            texture = hero.defaultSkin,
+            attack = skillFrom(style(hero.weapon) ?: styles.first { !it.isSuper }, "", ""),
+            superSkill = skillFrom(style(hero.ulti) ?: styles.first { it.isSuper }, "", ""),
+        )
+    }
+
+    /** Problems that would make the brawler unusable with this base game. Empty means ready to export. */
+    fun problems(brawler: Brawler): List<String> = buildList {
+        if (brawler.name.isBlank()) add("Give your brawler a name.")
+        if (hero(brawler.portrait) == null) add("The chosen portrait isn't in this base game.")
+        if (skin(brawler.model) == null) add("The chosen model isn't in this base game.")
+        if (brawler.customTexture == null && skin(brawler.texture) == null) add("The chosen texture isn't in this base game.")
+        for ((label, skill) in listOf("attack" to brawler.attack, "super" to brawler.superSkill)) {
+            if (style(skill.style) == null) add("The chosen $label style isn't in this base game.")
+            if (skill.projectile != null && projectile(skill.projectile) == null) {
+                add("The chosen $label projectile isn't in this base game.")
+            }
+        }
+    }
+
+    companion object {
+        internal val REQUIRED = mapOf(
+            "characters" to listOf("Name", "Type", "WeaponSkill", "UltimateSkill", "DefaultSkin", "TID", "IconExportName"),
+            "skills" to listOf("Name", "BehaviorType", "Damage", "Projectile"),
+            "cards" to listOf("Name", "Target", "Type", "Skill", "Rarity", "TID", "SortOrder"),
+            "skins" to listOf("Name", "Conf", "BlueTexture", "RedTexture"),
+            "skin_confs" to listOf("Name", "Character", "Model"),
+            "projectiles" to listOf("Name"),
+        )
+
+        fun load(files: GameFiles): GameData {
+            val tables = REQUIRED.mapValues { (name, _) -> table(files, name) }
+            val characters = tables.getValue("characters")
+            val skills = tables.getValue("skills").rows.associateBy { it.name }
+            val confs = tables.getValue("skin_confs").rows.associateBy { it.name }
+            val texts = files.read("localization/texts.csv")?.let(::CsvTable)?.rows
+                ?.associate { it.name to it.cells.getOrElse(1) { "" } }.orEmpty()
+
+            val heroes = characters.rows
+                .filter { it["Type"] == "Hero" && !it["Disabled"].equals("true", ignoreCase = true) }
+                .map {
+                    Hero(
+                        id = it.name,
+                        name = texts[it["TID"]]?.takeIf(String::isNotBlank) ?: humanize(it.name),
+                        icon = it["IconExportName"],
+                        weapon = it["WeaponSkill"],
+                        ulti = it["UltimateSkill"],
+                        defaultSkin = it["DefaultSkin"],
+                        row = it,
+                    )
+                }
+            if (heroes.isEmpty()) throw BrawlerMakerException("No brawlers were found in this game's characters.csv.")
+
+            val styles = heroes.flatMap { hero ->
+                listOf(hero.weapon to false, hero.ulti to true).mapNotNull { (id, isSuper) ->
+                    skills[id]?.let { style(it, hero, isSuper) }
+                }
+            }.distinctBy { it.id }
+
+            val heroById = heroes.associateBy { it.id }
+            val skins = tables.getValue("skins").rows.mapNotNull { row ->
+                val conf = confs[row["Conf"].ifEmpty { row.name }] ?: return@mapNotNull null
+                val hero = heroById[conf["Character"]]
+                val label = texts[row["TID"]]?.takeIf(String::isNotBlank)
+                    ?: hero?.name?.takeIf { hero.defaultSkin == row.name }
+                    ?: humanize(row.name)
+                SkinOption(row.name, label, hero, row, conf)
+            }
+
+            val owner = HashMap<String, ProjectileOption>()
+            for (style in styles) if (style.projectile.isNotEmpty()) {
+                owner.getOrPut(style.projectile) { ProjectileOption(style.projectile, style.label, style.hero) }
+            }
+            // Skins can swap the projectile, which is a nice source of recoloured variants.
+            for (skin in skins) if (skin.hero != null) {
+                for ((column, kind) in listOf("MainAttackProjectile" to "attack", "UltiProjectile" to "super")) {
+                    val id = skin.conf[column]
+                    if (id.isNotEmpty()) owner.getOrPut(id) { ProjectileOption(id, "${skin.label} $kind", skin.hero) }
+                }
+            }
+            val projectiles = tables.getValue("projectiles").rows.map {
+                owner[it.name] ?: ProjectileOption(it.name, humanize(it.name.removeSuffix("Projectile")), null)
+            }.sortedBy { option -> heroes.indexOf(option.hero).let { if (it < 0) Int.MAX_VALUE else it } }
+
+            val taken = tables.values.flatMapTo(HashSet()) { t -> t.rows.map { it.name.lowercase() } }
+            val lastSort = tables.getValue("cards").rows.maxOfOrNull { it.int("SortOrder") } ?: 0
+            return GameData(heroes, styles, skins, projectiles, files, taken, lastSort + 1)
+        }
+
+        internal fun table(files: GameFiles, name: String): CsvTable {
+            val bytes = files.read("csv_logic/$name.csv")
+                ?: throw BrawlerMakerException("This doesn't look like a Brawl Stars game: csv_logic/$name.csv is missing.")
+            val table = CsvTable(bytes)
+            val missing = REQUIRED[name].orEmpty().filterNot(table::has)
+            if (missing.size == REQUIRED[name].orEmpty().size) {
+                throw BrawlerMakerException(
+                    "The game's CSV files are compressed or encrypted. Use a modded/offline APK, not the official one."
+                )
+            }
+            if (missing.isNotEmpty()) {
+                throw BrawlerMakerException("This game version isn't supported: $name.csv has no ${missing.joinToString()} column.")
+            }
+            return table
+        }
+
+        private fun style(row: CsvRow, hero: Hero, isSuper: Boolean): SkillStyle {
+            val projectile = row["Projectile"]
+            val plainShot = row["BehaviorType"] == "Attack" && projectile.isNotEmpty() &&
+                row["SummonedCharacter"].isEmpty() && row["SpawnedItem"].isEmpty()
+            val volleys = row.int("MsBetweenAttacks").let { if (it > 0) row.int("ActiveTime") / it else 1 }.coerceAtLeast(1)
+            val summary = when {
+                row["SummonedCharacter"].isNotEmpty() -> "Summon"
+                row["SpawnedItem"].isNotEmpty() -> "Drops items"
+                row["BehaviorType"] == "Charge" -> "Dash or jump"
+                row["BehaviorType"] == "Invisibility" -> "Invisibility"
+                row["BehaviorType"] == "Shield" -> "Shield"
+                row["BehaviorType"] == "AreaBuff" || row["AreaEffectObject"].isNotEmpty() -> "Area effect"
+                row["BehaviorType"] == "Ww" -> "Spin"
+                projectile.isEmpty() -> "Melee"
+                volleys > 1 -> "Burst of $volleys"
+                row.int("NumBulletsInOneAttack", 1) > 1 -> "${row["NumBulletsInOneAttack"]} at once"
+                else -> "Single shot"
+            }
+            return SkillStyle(
+                id = row.name,
+                label = "${hero.name} ${if (isSuper) "super" else "attack"}",
+                hero = hero,
+                isSuper = isSuper,
+                projectile = projectile,
+                damage = row.int("Damage"),
+                range = row.int("CastingRange"),
+                spread = row.int("Spread"),
+                projectiles = row.int("NumBulletsInOneAttack", 1).coerceAtLeast(1),
+                reloadMs = row.int("RechargeTime", 1500),
+                ammo = row.int("MaxCharge", 3).coerceAtLeast(1),
+                firesProjectiles = plainShot,
+                volleys = volleys,
+                volleyDelayMs = row.int("MsBetweenAttacks", 100),
+                summary = summary,
+                row = row,
+            )
+        }
+
+        /** `Shelly002UltiProjectile` -> `Shelly 002 Ulti Projectile`. */
+        internal fun humanize(id: String) = id
+            .replace('_', ' ')
+            .replace(Regex("(?<=[a-z])(?=[A-Z0-9])|(?<=[0-9])(?=[A-Z])"), " ")
+    }
+}

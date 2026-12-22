@@ -1,35 +1,63 @@
-# AngelFire's Brawler Maker : Modding Tool for Brawl Stars
-This tool allows you to create playable brawlers by just filling in user-friendly values. It can even automatically export to an apk for you so you just have to play it on your phone !
+# AngelFire's Brawler Maker
 
-If you want to support future updates
-https://www.youtube.com/channel/UCqe_saetEaDRMExYE-y-7Gw
+Create your own Brawl Stars brawlers by filling in simple values, and get a game you can install and play. No modding knowledge needed.
 
-If you want to suggest features, report bugs, or just get support, here is the discord :
-https://discord.gg/B3bKcEvWEA
+Works on **Windows** and **Android**.
 
-It's also used as a brawl stars modding community with over 200 members at the time of me writing this !
+## Get it
 
-If you want a quick video tutorial on how to launch it : https://www.youtube.com/watch?v=UQwDvU1-u-M
+Download the latest version from the [releases page](https://github.com/AngelFireLA/AngelFire-Brawlermaker/releases/latest):
 
-If you just want to see the presentation (UI may have changed since) and how to use it after you're done : https://www.youtube.com/watch?v=axwXPbOmEAI
+- **Windows:** run the `.msi`, or unzip the portable version and open `Brawler Maker.exe`. You don't need Java.
+- **Android 8 or newer:** open the `.apk` and allow the installation.
 
-Warning : When getting brawler maker, please use the latest release's exe to limit bugs, and get the latest features !
+## How it works
 
-Requirements :
-- Windows Computer
+1. **Download the base game.** The app fetches Brawl Stars v29 Offline (made by S.B) for you, once. You can also use your own v29 APK.
+2. **Create a brawler.** Pick a model, a portrait, and an attack and super to start from, then change the numbers.
+3. **Build the game.** You get a signed APK with all your brawlers in it, ready to install.
 
-**Text Installation Tutorial for windows :**
-- download exe from lastest release (https://github.com/AngelFireLA/AngelFire-Brawlermaker/releases/latest)
-- launch the .exe
-- - enjoy
+Brawlers are saved in the app, so you can edit them later, put several in one game, or share them as `.brawler` files.
 
-**Text Tutorial for android :**
-- soon
+## Good to know
 
-Features planned :
-https://trello.com/b/GAFAjjzQ/brawl-stars-brawl-maker
+- Brawl Stars v29 is a **32-bit game**. Some recent phones (such as the Pixel 7 and later) only run 64-bit apps and can't play it.
+- If Android says the game conflicts with another package, uninstall your current v29 Offline first. Games built with Brawler Maker update each other.
+- Windows may show a SmartScreen warning because the app isn't signed with a paid certificate. The full source code is here if you want to check it or build it yourself.
+- The official Brawl Stars APK won't work as a base, because its files are encrypted.
 
+## Community
 
+Suggestions, bugs and help: [Discord](https://discord.gg/B3bKcEvWEA). There is also a [YouTube channel](https://www.youtube.com/channel/UCqe_saetEaDRMExYE-y-7Gw).
+
+## Building from source
+
+You need JDK 21 and, for the Android app, the Android SDK (Android Studio installs it).
+
+| Command | Result |
+|---|---|
+| `gradlew :desktop:run` | Runs the Windows app |
+| `gradlew :desktop:packageReleaseMsi` | Windows installer |
+| `gradlew :desktop:createReleaseDistributable` | Portable Windows app |
+| `gradlew :android:assembleRelease` | Android APK |
+| `gradlew :core:test :desktop:test -PtestApk=path/to/v29.apk` | All tests, including ones that build a real game |
+
+To sign Android releases with your own key, add a `keystore.properties` file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Without it, the debug key is used.
+
+| Folder | Contents |
+|---|---|
+| `core` | Reading the game, creating brawlers, building and signing the APK |
+| `ui` | All screens, shared by both apps |
+| `desktop`, `android` | What is specific to each system |
+| `legacy` | The original Python version (up to 2.2.2) |
+
+## Credits
+
+This material is unofficial and is not endorsed by Supercell. For more information see [Supercell's Fan Content Policy](https://www.supercell.com/fan-content-policy). Brawl Stars artwork belongs to Supercell.
+
+The code is under the [MIT license](LICENSE.txt). The Lilita One font is under the SIL Open Font License.
+
+---
 
 ### Note (English) :
 **English Version:**

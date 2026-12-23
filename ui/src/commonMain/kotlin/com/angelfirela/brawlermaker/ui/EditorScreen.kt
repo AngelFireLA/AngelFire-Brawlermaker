@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,18 +44,26 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.angelfirela.brawlermaker.core.Brawler
+import com.angelfirela.brawlermaker.core.BrawlerMakerException
+import com.angelfirela.brawlermaker.core.CustomModel
+import com.angelfirela.brawlermaker.core.Flight
 import com.angelfirela.brawlermaker.core.GameData
 import com.angelfirela.brawlermaker.core.Limits
 import com.angelfirela.brawlermaker.core.Rarity
 import com.angelfirela.brawlermaker.core.Skill
+import com.angelfirela.brawlermaker.core.SkillStyle
 import com.angelfirela.brawlermaker.core.SkinOption
 import com.angelfirela.brawlermaker.core.rangeInTiles
 import com.angelfirela.brawlermaker.core.speedInTilesPerSecond
+import com.angelfirela.brawlermaker.core.spreadDegrees
+import com.angelfirela.brawlermaker.core.usesProjectileCount
 import com.angelfirela.brawlermaker.ui.res.Res
 import com.angelfirela.brawlermaker.ui.res.stat_attack
 import com.angelfirela.brawlermaker.ui.res.stat_health
 import com.angelfirela.brawlermaker.ui.res.stat_super
 import com.angelfirela.brawlermaker.ui.res.stat_utility
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private val smallPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
@@ -178,11 +187,25 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
     var picker by remember { mutableStateOf<String?>(null) }
     val model = game.skin(brawler.model)
     val mixed = brawler.customTexture != null || brawler.texture != brawler.model
+    val imported by produceState<Result<CustomModel>?>(null, brawler.customModel) {
+        value = null
+        value = brawler.customModel?.let { name ->
+            withContext(Dispatchers.Default) {
+                runCatching { CustomModel.open(state.library.readTexture(name) ?: throw BrawlerMakerException("The imported model is missing. Import it again.")) }
+            }
+        }
+    }
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("3D model")
-        ChoiceRow("Skin", model?.label ?: brawler.model, model?.hero?.let { "Moves and sounds like ${it.name}" }, model?.hero?.icon, brawler.rarity.color, { picker = "model" })
+        ModelPreview(state, brawler, game, imported?.getOrNull())
+        ChoiceRow(
+            if (brawler.customModel == null) "Skin" else "Sounds like", model?.label ?: brawler.model,
+            model?.hero?.let { if (brawler.customModel == null) "Moves and sounds like ${it.name}" else "Voice, footsteps and effects" },
+            model?.hero?.icon, brawler.rarity.color, { picker = "model" },
+        ) { SkinPortrait(state.pictures, model, model, 52.dp, brawler.rarity.color) }
         NumberInput("Size", brawler.size, { state.update { copy(size = it) } }, 50..300, Limits.size, 2, hint = "${(brawler.size / 1.16f).roundToInt()}%")
     }
+    ImportedModel(state, brawler, game, imported)
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("Portrait")
         val hero = game.hero(brawler.portrait)
@@ -193,18 +216,22 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
         Body(
             when {
                 brawler.customTexture != null -> "Using your imported ${brawler.customTexture!!.substringAfterLast('.').uppercase()} file."
+                brawler.customModel != null -> "Using the textures that came with your model."
                 mixed -> "Using the texture of ${game.skin(brawler.texture)?.label ?: brawler.texture}."
                 else -> "Using the skin's own texture. A different one only looks right if it was made for the same model."
             }, size = 14.sp,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BrawlButton("From another skin", { picker = "texture" }, size = 14.sp, padding = smallPadding)
+            // A skin's texture never fits a model from outside the game.
+            if (brawler.customModel == null) BrawlButton("From another skin", { picker = "texture" }, size = 14.sp, padding = smallPadding)
             BrawlButton("Import file", state::importTexture, size = 14.sp, padding = smallPadding)
-            if (mixed) BrawlButton("Reset", { state.update { copy(texture = this.model, customTexture = null) } }, color = Palette.red, size = 14.sp, padding = smallPadding)
+            if (brawler.customTexture != null || brawler.customModel == null && mixed) {
+                BrawlButton("Reset", { state.update { copy(texture = this.model, customTexture = null) } }, color = Palette.red, size = 14.sp, padding = smallPadding)
+            }
         }
     }
     when (picker) {
-        "model" -> SkinPicker("Choose a model", game, brawler.model, { picker = null }) { skin ->
+        "model" -> SkinPicker("Choose a model", state.pictures, game, brawler.model, null, { picker = null }) { skin ->
             state.update {
                 val hero = skin.hero
                 copy(
@@ -215,7 +242,9 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
                 )
             }
         }
-        "texture" -> SkinPicker("Choose a texture", game, brawler.texture, { picker = null }) { state.update { copy(texture = it.id, customTexture = null) } }
+        "texture" -> SkinPicker("Choose a texture", state.pictures, game, brawler.texture, model, { picker = null }) {
+            state.update { copy(texture = it.id, customTexture = null) }
+        }
         "portrait" -> PickerDialog(
             "Choose a portrait", remember(game) { game.heroes.map { Choice(it.id, it.name, null, it.icon) } }, brawler.portrait,
             { state.update { copy(portrait = it) }; picker = null }, { picker = null },
@@ -223,11 +252,54 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
     }
 }
 
+/** Bringing a `.glb`, and everything that's good to know about the one that was brought. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SkinPicker(title: String, game: GameData, selected: String, onDismiss: () -> Unit, onPick: (SkinOption) -> Unit) {
-    val choices = remember(game) {
+private fun ImportedModel(state: AppState, brawler: Brawler, game: GameData, imported: Result<CustomModel>?) {
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Your own model")
+        val possible = remember(game) { game.takesCustomModels }
+        if (brawler.customModel == null) {
+            Body(
+                if (possible) "Use any .glb file, for example from Blender. Animations named Idle, Walk, Attack, Super, Win and Lose are used, and the app makes up the missing ones."
+                else "This needs a full game, not just its CSV files.",
+                size = 14.sp,
+            )
+        } else {
+            Title(brawler.customModelName ?: "Imported model", size = 16.sp)
+            if (!possible) Body("This game can't use it. Imported models need a full game, not just its CSV files.", color = Palette.warning, size = 14.sp)
+            imported?.onSuccess { model ->
+                val report = model.report
+                Body("${report.triangles} triangles, ${report.bones} ${if (report.bones == 1) "bone" else "bones"}", size = 13.sp)
+                val own = report.moves.filterValues { it != null }.keys
+                Body(
+                    if (own.isEmpty()) "It has no animations the app recognizes, so it moves as one piece."
+                    else if (own.size == report.moves.size) "It has all the animations a brawler needs."
+                    else "Its own animations: ${own.joinToString { it.label }}. The app makes up the rest.", size = 13.sp,
+                )
+                report.warnings.forEach { Body(it, color = Palette.warning, size = 14.sp) }
+            }?.onFailure { Body(it.message ?: "The model can't be read. Import it again.", color = Palette.warning, size = 14.sp) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BrawlButton(
+                when { state.importingModel -> "Reading..."; brawler.customModel == null -> "Import .glb"; else -> "Replace" },
+                state::importModel, size = 14.sp, padding = smallPadding, enabled = possible && !state.importingModel,
+            )
+            if (brawler.customModel != null) {
+                BrawlButton("Remove", { state.update { copy(customModel = null, customModelName = null, customTexture = null) } }, color = Palette.red, size = 14.sp, padding = smallPadding)
+            }
+        }
+    }
+}
+
+/** With [wornBy], every choice is shown on that model instead of its own. */
+@Composable
+private fun SkinPicker(
+    title: String, pictures: Pictures?, game: GameData, selected: String, wornBy: SkinOption?, onDismiss: () -> Unit, onPick: (SkinOption) -> Unit,
+) {
+    val choices = remember(game, pictures, wornBy) {
         game.skins.sortedBy { skin -> game.heroes.indexOf(skin.hero).let { if (it < 0) Int.MAX_VALUE else it } }
-            .map { Choice(it.id, it.label, it.hero?.name ?: "Pets and others", it.hero?.icon) }
+            .map { skin -> Choice(skin.id, skin.label, skin.hero?.name ?: "Pets and others", skin.hero?.icon) { SkinPortrait(pictures, wornBy ?: skin, skin, it) } }
     }
     PickerDialog(title, choices, selected, { id -> game.skin(id)?.let(onPick); onDismiss() }, onDismiss)
 }
@@ -246,7 +318,7 @@ private fun SkillEditor(skill: Skill, isSuper: Boolean, brawler: Brawler, game: 
                 "Projectile", projectile?.label ?: skill.projectile.orEmpty(), if (skill.projectile == null) "The $word's own" else null,
                 projectile?.hero?.icon, brawler.rarity.color, { picker = "projectile" },
             )
-            AttackPreview(skill, style, game.hero(brawler.portrait)?.icon, brawler.rarity.color)
+            AttackPreview(skill, style, projectile?.flight ?: Flight.DEFAULT, game.hero(brawler.portrait)?.icon, brawler.rarity.color)
         } else Body("This one doesn't fire normal projectiles, so there's less to change.", size = 13.sp)
     }
     Panel(Modifier.fillMaxWidth()) {
@@ -258,15 +330,16 @@ private fun SkillEditor(skill: Skill, isSuper: Boolean, brawler: Brawler, game: 
         SectionTitle("Numbers")
         NumberInput(
             "Damage", skill.damage, { onChange(skill.copy(damage = it)) }, 0..5000, Limits.damage, 20,
-            icon = if (isSuper) Res.drawable.stat_super else Res.drawable.stat_attack, hint = if (skill.projectiles > 1 && style?.firesProjectiles == true) "per projectile" else null,
+            icon = if (isSuper) Res.drawable.stat_super else Res.drawable.stat_attack, hint = if (style != null && (style.volleys > 1 || skill.projectiles > 1 && style.usesProjectileCount)) "per projectile" else null,
         )
         NumberInput("Range", skill.range, { onChange(skill.copy(range = it)) }, 1..60, Limits.range, 1, hint = "${oneDecimal(rangeInTiles(skill.range))} tiles")
         if (style?.firesProjectiles == true) {
-            NumberInput(
+            if (style.usesProjectileCount) NumberInput(
                 "Projectiles", skill.projectiles, { onChange(skill.copy(projectiles = it)) }, Limits.projectiles, Limits.projectiles, 1,
                 hint = if (style.volleys > 1) "in each of ${style.volleys} shots" else "at once",
             )
-            NumberInput("Spread", skill.spread, { onChange(skill.copy(spread = it)) }, 0..359, Limits.spread, 5, hint = "width of the cone")
+            else Body("${style.label} always fires ${style.volleys} projectiles, one after the other.", size = 13.sp)
+            NumberInput("Spread", skill.spread, { onChange(skill.copy(spread = it)) }, 0..359, Limits.spread, 5, hint = "${spreadDegrees(skill.spread).roundToInt()}° to each side")
         }
         if (!isSuper) {
             NumberInput("Reload", skill.reloadMs, { onChange(skill.copy(reloadMs = it)) }, 100..4900, Limits.reloadMs, 50, hint = "${oneDecimal(skill.reloadMs / 1000f)} s per ammo")
@@ -314,7 +387,7 @@ private fun Review(brawler: Brawler, game: GameData, showCard: Boolean) {
         SectionTitle("Summary")
         Line("Class", brawler.title.ifBlank { "Custom brawler" })
         Line("Description", brawler.description.ifBlank { "None" })
-        Line("Model", game.skin(brawler.model)?.label ?: brawler.model)
+        Line("Model", if (brawler.customModel != null) brawler.customModelName ?: "Imported" else game.skin(brawler.model)?.label ?: brawler.model)
         game.starPowerFor(brawler)?.let { Line("Star power", it.label) }
     }
     for ((label, skill) in listOf("Attack" to brawler.attack, "Super" to brawler.superSkill)) Panel(Modifier.fillMaxWidth()) {
@@ -322,10 +395,17 @@ private fun Review(brawler: Brawler, game: GameData, showCard: Boolean) {
         val style = game.style(skill.style)
         Line("Works like", style?.label ?: skill.style)
         if (skill.projectile != null && style?.firesProjectiles == true) Line("Projectile", game.projectile(skill.projectile!!)?.label ?: skill.projectile!!)
-        Line("Damage", if (skill.projectiles > 1 && style?.firesProjectiles == true) "${skill.damage} × ${skill.projectiles}" else "${skill.damage}")
+        Line("Damage", style.hits(skill).let { hits -> if (hits > 1) "${skill.damage} × $hits" else "${skill.damage}" })
         Line("Range", "${oneDecimal(rangeInTiles(skill.range))} tiles")
         if (label == "Attack") Line("Reload", "${oneDecimal(skill.reloadMs / 1000f)} s, ${skill.ammo} ammo")
     }
+}
+
+/** How many projectiles one use fires in total. */
+private fun SkillStyle?.hits(skill: Skill): Int = when {
+    this == null || !firesProjectiles -> 1
+    usesProjectileCount -> skill.projectiles * volleys
+    else -> volleys
 }
 
 @Composable

@@ -8,6 +8,9 @@ interface GameFiles {
     /** Paths relative to `assets/`, always with forward slashes. */
     fun list(directory: String): List<String>
     fun read(path: String): ByteArray?
+
+    /** Those of [paths] that exist. */
+    fun readAll(paths: List<String>): Map<String, ByteArray> = paths.mapNotNull { path -> read(path)?.let { path to it } }.toMap()
 }
 
 /** A whole game, or just a ZIP that has its `csv_logic` and `localization` folders somewhere inside. */
@@ -30,6 +33,10 @@ class ApkGameFiles(private val apk: File) : GameFiles {
 
     override fun read(path: String): ByteArray? = ZipFile(apk).use { zip ->
         zip.getEntry(prefix + path)?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
+    }
+
+    override fun readAll(paths: List<String>): Map<String, ByteArray> = ZipFile(apk).use { zip ->
+        paths.mapNotNull { path -> zip.getEntry(prefix + path)?.let { entry -> path to zip.getInputStream(entry).use { it.readBytes() } } }.toMap()
     }
 }
 

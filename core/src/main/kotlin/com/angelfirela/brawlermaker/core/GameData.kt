@@ -30,13 +30,21 @@ class SkillStyle(
     /** Shots fired one after another by a single press, and the delay between them. */
     val volleys: Int,
     val volleyDelayMs: Int,
+    /** The game's number for how the shots are spread out, 0 for a plain fan. See [shotsOf]. */
+    val pattern: Int,
+    /** How far each gun is from the middle when shots alternate between two, or 0. */
+    val twoGunsOffset: Int,
     val summary: String,
     internal val row: CsvRow,
 )
 
-class SkinOption(val id: String, val label: String, val hero: Hero?, internal val row: CsvRow, internal val conf: CsvRow)
+class SkinOption(val id: String, val label: String, val hero: Hero?, internal val row: CsvRow, internal val conf: CsvRow) {
+    /** Scenery like the football has no animations, and has to be rebuilt before a brawler can use it. */
+    internal val isProp get() = conf["IdleAnim"].isEmpty()
+    internal val modelPath get() = "sc3d/" + conf["Model"].substringBefore(':')
+}
 
-class ProjectileOption(val id: String, val label: String, val hero: Hero?)
+class ProjectileOption(val id: String, val label: String, val hero: Hero?, val flight: Flight)
 
 class StarPower(val id: String, val label: String, val hero: Hero, internal val row: CsvRow)
 
@@ -59,6 +67,9 @@ class GameData private constructor(
     private val skinById = skins.associateBy { it.id }
     private val projectileById = projectiles.associateBy { it.id }
     private val starPowerById = starPowers.associateBy { it.id }
+
+    /** Imported models borrow the game's own material, so its 3D files must be there. */
+    val takesCustomModels: Boolean by lazy { files.read(CustomModel.MATERIALS_FILE) != null && files.read(ANIMATIONS) != null }
 
     fun hero(id: String) = heroById[id]
     fun style(id: String) = styleById[id]
@@ -122,12 +133,14 @@ class GameData private constructor(
                 add("The chosen $label projectile isn't in this base game.")
             }
         }
+        if (brawler.customModel != null && !takesCustomModels) add("Imported models need a full game, not just its CSV files.")
         if (oldLayout && brawler.starPower != null && brawler.starPower !in starPowerById) {
             add("The chosen star power isn't in this base game.")
         }
     }
 
     companion object {
+        internal const val ANIMATIONS = "csv_client/animations.csv"
         private val REQUIRED = mapOf(
             "characters" to listOf("Name", "Type", "WeaponSkill", "UltimateSkill", "DefaultSkin", "TID", "IconExportName"),
             "skills" to listOf("Name", "BehaviorType", "Damage", "Projectile"),
@@ -176,28 +189,35 @@ class GameData private constructor(
             }.distinctBy { it.id }
 
             val heroById = heroes.associateBy { it.id }
+            val models = files.list("sc3d").toHashSet()
             val skins = tables.getValue("skins").rows.mapNotNull { row ->
                 val conf = confs[row["Conf"].ifEmpty { row.name }] ?: return@mapNotNull null
                 val hero = heroById[conf["Character"]]
                 val label = texts[row["TID"]]?.takeIf(String::isNotBlank)
                     ?: hero?.name?.takeIf { hero.defaultSkin == row.name }
                     ?: humanize(row.name)
+                // Rebuilding scenery takes its 3D file, which a ZIP of only CSV files doesn't have. Scenery also has
+                // its textures in that file; the few rows that name one are loose pieces of other models.
                 SkinOption(row.name, label, hero, row, conf)
+                    .takeUnless { it.isProp && (it.modelPath !in models || row["BlueTexture"].isNotEmpty()) }
             }
 
+            val projectileRows = tables.getValue("projectiles").rows.associateBy { it.name }
+            val areas = files.read("csv_logic/area_effects.csv")?.let(::CsvTable)?.rows?.associateBy { it.name }.orEmpty()
+            fun projectile(id: String, label: String, hero: Hero?) = ProjectileOption(id, label, hero, flight(projectileRows[id], areas))
             val owner = HashMap<String, ProjectileOption>()
             for (style in styles) if (style.projectile.isNotEmpty()) {
-                owner.getOrPut(style.projectile) { ProjectileOption(style.projectile, style.label, style.hero) }
+                owner.getOrPut(style.projectile) { projectile(style.projectile, style.label, style.hero) }
             }
             // Skins can swap the projectile, which is a nice source of recoloured variants.
             for (skin in skins) if (skin.hero != null) {
                 for ((column, kind) in listOf("MainAttackProjectile" to "attack", "UltiProjectile" to "super")) {
                     val id = skin.conf[column]
-                    if (id.isNotEmpty()) owner.getOrPut(id) { ProjectileOption(id, "${skin.label} $kind", skin.hero) }
+                    if (id.isNotEmpty()) owner.getOrPut(id) { projectile(id, "${skin.label} $kind", skin.hero) }
                 }
             }
             val projectiles = tables.getValue("projectiles").rows.map {
-                owner[it.name] ?: ProjectileOption(it.name, humanize(it.name.removeSuffix("Projectile")), null)
+                owner[it.name] ?: projectile(it.name, humanize(it.name.removeSuffix("Projectile")), null)
             }.sortedBy { option -> heroes.indexOf(option.hero).let { if (it < 0) Int.MAX_VALUE else it } }
 
             val starPowers = if (!oldLayout) emptyList() else tables.getValue("cards").rows.filter { it["MetaType"] == "4" }.mapNotNull { row ->
@@ -223,6 +243,19 @@ class GameData private constructor(
                 throw BrawlerMakerException("This game version isn't supported: $name.csv has no ${missing.joinToString()} column.")
             }
             return table
+        }
+
+        private fun flight(row: CsvRow?, areas: Map<String, CsvRow>): Flight {
+            if (row == null) return Flight.DEFAULT
+            fun flag(column: String) = row[column].equals("true", ignoreCase = true)
+            return Flight(
+                speed = row.int("Speed", Flight.DEFAULT.speed).coerceAtLeast(1),
+                radius = row.int("Radius"),
+                thrown = flag("Indirect"),
+                constantFlyTime = flag("ConstantFlyTime"),
+                minSpreadDistance = row.int("MinDistanceForSpread"),
+                areaRadius = areas[row["SpawnAreaEffectObject"]]?.int("Radius") ?: 0,
+            )
         }
 
         private fun style(row: CsvRow, hero: Hero, isSuper: Boolean): SkillStyle {
@@ -258,6 +291,8 @@ class GameData private constructor(
                 firesProjectiles = plainShot,
                 volleys = volleys,
                 volleyDelayMs = row.int("MsBetweenAttacks", 100),
+                pattern = row.int("AttackPattern"),
+                twoGunsOffset = if (row["TwoGuns"].equals("true", ignoreCase = true)) hero.row.int("TwoWeaponAttackEffectOffset") else 0,
                 summary = summary,
                 row = row,
             )

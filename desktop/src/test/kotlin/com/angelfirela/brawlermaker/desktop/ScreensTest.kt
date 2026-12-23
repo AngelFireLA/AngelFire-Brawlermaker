@@ -3,9 +3,12 @@ package com.angelfirela.brawlermaker.desktop
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.use
+import com.angelfirela.brawlermaker.core.ApkGameFiles
 import com.angelfirela.brawlermaker.core.Brawler
 import com.angelfirela.brawlermaker.core.Rarity
 import com.angelfirela.brawlermaker.ui.AppState
@@ -49,7 +52,7 @@ class ScreensTest {
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
-    private fun shoot(state: AppState, name: String, scrollDown: Boolean = false) {
+    private fun shoot(state: AppState, name: String, scrollDown: Boolean = false, click: Offset? = null, waitMs: Long = 0) {
         val folder = File("build/screens").apply { mkdirs() }
         for ((kind, width, height, density) in listOf(Size("pc", 1180, 800, 1f), Size("phone", 824, 1784, 2f))) {
             ImageComposeScene(width, height, Density(density)) { BrawlerMakerApp(state, "test") }.use { scene ->
@@ -58,7 +61,16 @@ class ScreensTest {
                     scene.sendPointerEvent(PointerEventType.Scroll, Offset(width * 0.6f, height * 0.5f), Offset(0f, 200f))
                     for (frame in 1..60) scene.render(400_000_000L + frame * 16_000_000)
                 }
-                val image = scene.render(1_400_000_000)
+                if (click != null) for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
+                    scene.sendPointerEvent(
+                        type, click * density, buttons = PointerButtons(isPrimaryPressed = type == PointerEventType.Press),
+                        button = PointerButton.Primary.takeIf { type != PointerEventType.Move },
+                    )
+                    scene.render(1_300_000_000)
+                }
+                // 3D pictures are drawn in the background, so give them time to arrive.
+                if (waitMs > 0) for (step in 1..20) { Thread.sleep(waitMs / 20); scene.render(1_300_000_000 + step * 16_000_000L) }
+                val image = scene.render(1_700_000_000)
                 File(folder, "$name-$kind.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
         }
@@ -168,6 +180,65 @@ class ScreensTest {
         waitFor("v29 again") { ready()?.isOther == false }
         ui { assertEquals(2, state.selected.size); state.useOtherGame() }
         waitFor("v14 again") { ready()?.isOther == true }
+    }
+
+    @Test fun `importing a model`() {
+        assumeTrue("no test APK given", apk.isFile)
+        lateinit var state: AppState
+        ui { state = AppState(FakePlatform(temp.newFolder()), CoroutineScope(Dispatchers.Swing)) }
+        waitFor("startup") { state.game == GameStatus.Missing }
+        ui { state.pickGame() }
+        waitFor("the game to load") { state.data != null }
+        ui {
+            state.newBrawler()
+            state.update { copy(name = "Kit") }
+            state.step = Step.LOOK
+            shoot(state, "b1-look", waitMs = 700)
+            // Click the skin row to open the picker with a picture of every skin.
+            shoot(state, "b2-skins", click = Offset(700f, 420f), waitMs = 1200)
+            picked = apk
+            state.importModel()
+        }
+        waitFor("the refusal") { state.notice != null }
+        ui { shoot(state, "b3-refused"); state.notice = null; assertEquals(null, state.draft!!.customModel) }
+        // One of the game's own models, which has its texture in another file.
+        picked = File(temp.root, "crow_geo.glb").also { it.writeBytes(ApkGameFiles(apk).read("sc3d/crow_geo.glb")!!) }
+        val models = File(System.getenv("BRAWLERMAKER_TEST_MODELS").orEmpty())
+        for (file in listOf(picked) + models.listFiles { file -> file.name in listOf("kit.glb", "clancy.glb") }.orEmpty()) {
+            val before = state.draft!!.customModel
+            picked = file
+            ui { state.importModel() }
+            waitFor("the import") { state.draft!!.customModel != before }
+            ui { shoot(state, "b4-${file.nameWithoutExtension}", waitMs = 700); shoot(state, "b5-${file.nameWithoutExtension}", scrollDown = true, waitMs = 700) }
+        }
+        ui { state.saveDraft(); state.exportApk() }
+        waitFor("the export") { state.export !is ExportStatus.Running && state.export !is ExportStatus.Idle }
+        ui { assertTrue(state.export.toString(), state.export is ExportStatus.Done) }
+    }
+
+    @Test fun `attack previews`() {
+        assumeTrue("no test APK given", apk.isFile)
+        lateinit var state: AppState
+        ui { state = AppState(FakePlatform(temp.newFolder()), CoroutineScope(Dispatchers.Swing)) }
+        waitFor("startup") { state.game == GameStatus.Missing }
+        ui { state.pickGame() }
+        waitFor("the game to load") { state.data != null }
+        ui {
+            state.newBrawler()
+            state.step = Step.ATTACK
+            for (name in listOf("PAM attack", "LEON attack", "8-BIT attack", "BARLEY super", "GALE attack", "EMZ attack")) {
+                val style = state.data!!.styles.first { it.label == name }
+                state.update { copy(name = "x", attack = state.data!!.skillFrom(style, "", "")) }
+                val scene = ImageComposeScene(1180, 800, Density(1f)) { BrawlerMakerApp(state, "test") }
+                scene.use {
+                    for (frame in 0..70) {
+                        val image = it.render(frame * 16_000_000L)
+                        if (frame % 14 == 0 && frame > 0) File(File("build/screens").apply { mkdirs() }, "c-${name.replace(' ', '-').lowercase()}-${frame / 14}.png")
+                            .writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+                    }
+                }
+            }
+        }
     }
 
     private fun dressedUp(state: AppState): Brawler {

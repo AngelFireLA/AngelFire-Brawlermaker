@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -241,9 +242,12 @@ private fun starPath(radius: Float) = Path().apply {
     close()
 }
 
-/** A brawler's portrait on its colour. Games with unknown brawlers fall back to a star. */
+/** A brawler's portrait, or [picture] instead, on its colour. Games with unknown brawlers fall back to a star. */
 @Composable
-fun Portrait(icon: String?, size: Dp, color: Color = Palette.panelLight, modifier: Modifier = Modifier) {
+fun Portrait(
+    icon: String?, size: Dp, color: Color = Palette.panelLight, modifier: Modifier = Modifier,
+    picture: ImageBitmap? = null, loading: Boolean = false,
+) {
     val image = icon?.let { Res.allDrawableResources[it] }
     val shape = RoundedCornerShape(8.dp)
     Box(
@@ -252,7 +256,9 @@ fun Portrait(icon: String?, size: Dp, color: Color = Palette.panelLight, modifie
             .border(2.5.dp, Palette.ink, shape),
         contentAlignment = Alignment.Center,
     ) {
-        if (image != null) Image(painterResource(image), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (loading) return@Box
+        if (picture != null) Image(picture, null, Modifier.fillMaxSize().padding(2.dp))
+        else if (image != null) Image(painterResource(image), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Image(painterResource(Res.drawable.star), null, Modifier.size(size * 0.6f))
     }
 }

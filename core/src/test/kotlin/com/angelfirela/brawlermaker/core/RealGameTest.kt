@@ -50,7 +50,8 @@ class RealGameTest {
         fun table(name: String) = CsvTable(changes.getValue("csv_logic/$name.csv"))
         val original = ApkGameFiles(apk)
         for ((path, bytes) in changes) {
-            val before = original.read(path)!!
+            // Rebuilt scenery is new; everything else must already exist.
+            val before = original.read(path) ?: continue.also { assertTrue(path, path.startsWith("sc3d/bm_prop_")) }
             assertArrayEquals("$path must only grow", before, bytes.copyOf(before.size))
             val table = CsvTable(bytes)
             assertTrue("$path has ragged rows", table.rows.all { it.cells.size == table.columns.size })

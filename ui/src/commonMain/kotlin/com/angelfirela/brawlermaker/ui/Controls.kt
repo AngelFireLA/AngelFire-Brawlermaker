@@ -81,6 +81,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -255,7 +256,10 @@ private fun SliderBar(label: String, value: Int, onChange: (Int) -> Unit, range:
 
 /** A row that shows the current choice and opens a picker. */
 @Composable
-fun ChoiceRow(label: String, value: String, detail: String?, icon: String?, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ChoiceRow(
+    label: String, value: String, detail: String?, icon: String?, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier,
+    portrait: @Composable () -> Unit = { Portrait(icon, 52.dp, color) },
+) {
     val feel = rememberFeel(grow = 1.012f)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Title(label, size = 15.sp)
@@ -264,7 +268,7 @@ fun ChoiceRow(label: String, value: String, detail: String?, icon: String?, colo
                 .border(2.dp, feel.outline(), fieldShape).clickable(feel.interaction, null, role = Role.Button, onClickLabel = "Change $label", onClick = onClick).padding(8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Portrait(icon, 52.dp, color)
+            portrait()
             Column(Modifier.weight(1f)) {
                 Title(value, size = 17.sp)
                 if (detail != null) Body(detail, size = 13.sp, maxLines = 1)
@@ -274,7 +278,8 @@ fun ChoiceRow(label: String, value: String, detail: String?, icon: String?, colo
     }
 }
 
-class Choice(val id: String, val label: String, val detail: String?, val icon: String?)
+/** [portrait] draws something else than the [icon], at the size it's given. */
+class Choice(val id: String, val label: String, val detail: String?, val icon: String?, val portrait: (@Composable (Dp) -> Unit)? = null)
 
 /** Full-size searchable picker. */
 @Composable
@@ -307,7 +312,7 @@ fun PickerDialog(title: String, choices: List<Choice>, selected: String?, onPick
                                 .clickable(feel.interaction, null, role = Role.RadioButton) { onPick(choice.id) }.padding(6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Portrait(choice.icon, 46.dp)
+                            choice.portrait?.invoke(60.dp) ?: Portrait(choice.icon, 46.dp)
                             Column(Modifier.weight(1f)) {
                                 Title(choice.label, size = 13.sp, maxLines = 2)
                                 if (choice.detail != null) Body(choice.detail, size = 11.sp, maxLines = 1)

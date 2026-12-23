@@ -56,6 +56,7 @@ class CsvRow(private val index: Map<String, Int>, val cells: List<String>) {
     operator fun get(column: String): String = index[column]?.let(cells::getOrNull).orEmpty()
     fun int(column: String, default: Int = 0): Int = this[column].toIntOrNull() ?: default
     val name: String get() = cells.firstOrNull().orEmpty()
+    val columns: Set<String> get() = index.keys
 }
 
 internal fun parseCsv(text: String): List<List<String>> {

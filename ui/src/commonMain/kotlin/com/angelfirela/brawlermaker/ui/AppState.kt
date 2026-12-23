@@ -7,6 +7,7 @@ import com.angelfirela.brawlermaker.core.ApkGameFiles
 import com.angelfirela.brawlermaker.core.BaseGame
 import com.angelfirela.brawlermaker.core.Brawler
 import com.angelfirela.brawlermaker.core.BrawlerMakerException
+import com.angelfirela.brawlermaker.core.CustomModel
 import com.angelfirela.brawlermaker.core.ExportStage
 import com.angelfirela.brawlermaker.core.Exporter
 import com.angelfirela.brawlermaker.core.FolderGameFiles
@@ -34,6 +35,7 @@ sealed interface GameStatus {
     /** [apk] is the file to build games from, or null when there are only loose game files. */
     data class Ready(val data: GameData, val files: GameFiles, val apk: File?, val folder: File?, val isOther: Boolean) : GameStatus {
         val is32BitOnly = (files as? ApkGameFiles)?.is32BitOnly == true
+        val pictures = Pictures(data)
     }
     data class Failed(val message: String) : GameStatus
 }
@@ -64,11 +66,14 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
     var notice by mutableStateOf<Notice?>(null)
     var draft by mutableStateOf<Brawler?>(null)
         private set
+    var importingModel by mutableStateOf(false)
+        private set
     private var original: Brawler? = null
     private var gameJob: Job? = null
     private var exportJob: Job? = null
 
     val data: GameData? get() = (game as? GameStatus.Ready)?.data
+    val pictures: Pictures? get() = (game as? GameStatus.Ready)?.pictures
 
     /** What will go in the game, and what can't because it uses things this version doesn't have. */
     val selected: List<Brawler> get() = brawlers.filter { it.includeInExport && problem(it) == null }
@@ -246,8 +251,22 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
         update { copy(customTexture = name) }
     }
 
+    fun importModel() = guarded("Can't use that model") {
+        val picked = platform.openFile("Choose a .glb model", listOf("glb")) ?: return@guarded
+        importingModel = true
+        try {
+            val name = withContext(Dispatchers.Default) {
+                library.saveModel(CustomModel.import(picked.readLimited(), ::readPicture).first)
+            }
+            // A texture made for the previous model wouldn't fit this one.
+            update { copy(customModel = name, customModelName = picked.name, customTexture = null) }
+        } finally {
+            importingModel = false
+        }
+    }
+
     private fun PickedFile.readLimited(): ByteArray {
-        if (size > MAX_IMPORT) throw BrawlerMakerException("That file is too big.")
+        if (size > MAX_IMPORT) throw BrawlerMakerException("That file is too big. The limit is ${MAX_IMPORT / 1024 / 1024} MB.")
         return open().use { it.readBytes() }
     }
 
@@ -337,14 +356,14 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
         screen = Screen.HOME
     }
 
-    private fun guarded(work: suspend () -> Unit) {
+    private fun guarded(failure: String = "Something went wrong", work: suspend () -> Unit) {
         scope.launch {
             try {
                 work()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                notice = Notice("Something went wrong", describe(e))
+                notice = Notice(failure, describe(e))
             }
         }
     }

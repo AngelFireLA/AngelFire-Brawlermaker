@@ -1,5 +1,5 @@
 [versions]
-app = "3.0.1"
+app = "3.1.0"
 kotlin = "2.3.21"
 compose = "1.10.3"
 agp = "9.0.1"
@@ -11,6 +11,7 @@ lifecycle = "2.9.4"
 junit = "4.13.2"
 
 [libraries]
+xz = { module = "org.tukaani:xz", version = "1.10" }
 apksig = { module = "com.android.tools.build:apksig", version.ref = "apksig" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }

@@ -13,6 +13,7 @@ java {
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 
 dependencies {
+    implementation(libs.xz)
     api(libs.serialization.json)
     implementation(libs.apksig)
     testImplementation(libs.junit)
@@ -22,6 +23,7 @@ tasks.test {
     // Tests against the real game are skipped unless this points at a v29 APK.
     environment("BRAWLERMAKER_TEST_APK", providers.gradleProperty("testApk").orNull ?: "")
     environment("BRAWLERMAKER_TEST_V14", providers.gradleProperty("testV14").orNull ?: "")
+    environment("BRAWLERMAKER_TEST_MODELS", providers.gradleProperty("testModels").orNull ?: "")
     maxHeapSize = "1g"
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }

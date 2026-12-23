@@ -44,6 +44,10 @@ data class Brawler(
     val model: String,
     /** Skin that provides the texture. Same as [model] unless the user mixes them. */
     val texture: String,
+    /** File name of an imported 3D model, which wins over [model]. The skin still decides the voice and sounds. */
+    val customModel: String? = null,
+    /** What the imported model was called, to show in the editor. */
+    val customModelName: String? = null,
     /** File name of an imported texture, which wins over [texture]. */
     val customTexture: String? = null,
     val attack: Skill,

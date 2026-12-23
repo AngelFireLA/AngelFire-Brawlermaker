@@ -25,9 +25,17 @@ class Library(val root: File) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
 
     /** Saved brawlers, oldest first. Unreadable files are left alone and skipped. */
-    fun load(): List<Brawler> = brawlers.listFiles { file -> file.extension == "json" }.orEmpty()
-        .sortedBy { it.lastModifiedOrCreated() }
-        .mapNotNull { file -> runCatching { json.decodeFromString<Saved>(file.readText()).brawler }.getOrNull() }
+    fun load(): List<Brawler> {
+        val files = brawlers.listFiles { file -> file.extension == "json" }.orEmpty().sortedBy { it.lastModifiedOrCreated() }
+        val found = files.mapNotNull { file -> runCatching { json.decodeFromString<Saved>(file.readText()).brawler }.getOrNull() }
+        if (found.size == files.size) forgetModels(except = found.mapNotNull { it.customModel }.toSet())
+        return found
+    }
+
+    /** Removes imported models that no brawler uses anymore, because they can be several megabytes each. */
+    private fun forgetModels(except: Set<String>) {
+        textures.listFiles { file -> file.extension == CustomModel.EXTENSION && file.name !in except }.orEmpty().forEach { it.delete() }
+    }
 
     fun save(brawler: Brawler) {
         brawlers.mkdirs()
@@ -44,6 +52,7 @@ class Library(val root: File) {
         file(brawler).delete()
     }
 
+    /** Reads an imported texture or model. */
     fun readTexture(name: String): ByteArray? = File(textures, File(name).name).takeIf(File::isFile)?.readBytes()
 
     /** Stores an imported texture and returns the name to put in [Brawler.customTexture]. */
@@ -59,10 +68,18 @@ class Library(val root: File) {
         return name
     }
 
-    /** A single file holding the brawler and its texture, for sharing. */
+    /** Stores what [CustomModel.import] made and returns the name to put in [Brawler.customModel]. */
+    fun saveModel(packed: ByteArray): String {
+        textures.mkdirs()
+        return "${UUID.randomUUID()}.${CustomModel.EXTENSION}".also { File(textures, it).writeBytes(packed) }
+    }
+
+    /** A single file holding the brawler, its texture and its model, for sharing. */
     fun toShareFile(brawler: Brawler): ByteArray {
-        val texture = brawler.customTexture?.let(::readTexture)?.let { Base64.getEncoder().encodeToString(it) }
-        return json.encodeToString(Shared.serializer(), Shared(FORMAT, brawler, texture)).toByteArray()
+        fun packed(name: String?) = name?.let(::readTexture)?.let { Base64.getEncoder().encodeToString(it) }
+        // Versions before models can still open the brawlers that don't use one.
+        val format = if (brawler.customModel != null) FORMAT else FORMAT_WITHOUT_MODELS
+        return json.encodeToString(Shared.serializer(), Shared(format, brawler, packed(brawler.customTexture), packed(brawler.customModel))).toByteArray()
     }
 
     fun importShared(bytes: ByteArray): Brawler {
@@ -74,13 +91,16 @@ class Library(val root: File) {
             throw BrawlerMakerException("That isn't a Brawler Maker file.", e)
         }
         if (shared.format > FORMAT) throw BrawlerMakerException("That brawler was made with a newer version. Update the app first.")
-        val texture = shared.brawler.customTexture?.let { name ->
-            val data = shared.texture?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-                ?: throw BrawlerMakerException("That brawler's texture is missing from the file.")
-            importTexture(name, data)
+        fun unpacked(text: String?, what: String) = text?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+            ?: throw BrawlerMakerException("That brawler's $what is missing from the file.")
+        val model = shared.brawler.customModel?.let {
+            val packed = unpacked(shared.model, "model")
+            CustomModel.open(packed) // Someone else made this file, so make sure it can be used before keeping it.
+            saveModel(packed)
         }
+        val texture = shared.brawler.customTexture?.let { importTexture(it, unpacked(shared.texture, "texture")) }
         // A fresh id, so importing never overwrites one of the user's own brawlers.
-        return shared.brawler.coerced().copy(id = UUID.randomUUID().toString(), customTexture = texture, includeInExport = true)
+        return shared.brawler.coerced().copy(id = UUID.randomUUID().toString(), customTexture = texture, customModel = model, includeInExport = true)
             .also(::save)
     }
 
@@ -92,11 +112,12 @@ class Library(val root: File) {
     private data class Saved(val created: Long, val brawler: Brawler)
 
     @Serializable
-    private data class Shared(val format: Int, val brawler: Brawler, val texture: String? = null)
+    private data class Shared(val format: Int, val brawler: Brawler, val texture: String? = null, val model: String? = null)
 
     companion object {
         const val SHARE_EXTENSION = "brawler"
         val TEXTURE_TYPES = listOf("png", "ktx", "pvr")
-        private const val FORMAT = 1
+        private const val FORMAT = 2
+        private const val FORMAT_WITHOUT_MODELS = 1
     }
 }

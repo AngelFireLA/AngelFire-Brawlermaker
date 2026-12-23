@@ -19,6 +19,16 @@ Download the latest version from the [releases page](https://github.com/AngelFir
 
 Brawlers are saved in the app, so you can edit them later, put several in one game, or share them as `.brawler` files.
 
+### Your own 3D models
+
+In the **Look** step you can import any `.glb` file, for example from Blender. The app resizes it, puts it on the ground and shows how it will look.
+
+- Animations named Idle, Walk, Attack, Super, Pushed, Win and Lose are used. The app makes up the missing ones, so models without bones work too.
+- Export with the textures included and without compression.
+- The limits are 65,535 points and 253 bones. The app warns you about anything else that might not look right.
+
+The ball, mine carts, safe and boxes from the game can be used as models too.
+
 ### Other versions (advanced)
 
 You can also make brawlers for **v14**. On the home screen, open **Advanced** and choose your own v14 APK (one that isn't encrypted), or a ZIP of its `csv_logic` and `localization` folders. With a ZIP you get the changed files back instead of an APK.
@@ -46,7 +56,7 @@ You need JDK 21 and, for the Android app, the Android SDK (Android Studio instal
 | `gradlew :desktop:packageReleaseMsi` | Windows installer |
 | `gradlew :desktop:createReleaseDistributable` | Portable Windows app |
 | `gradlew :android:assembleRelease` | Android APK |
-| `gradlew :core:test :desktop:test -PtestApk=path/to/v29.apk` | All tests, including ones that build a real game. Add `-PtestV14=path/to/V14.zip` for the v14 ones |
+| `gradlew :core:test :desktop:test -PtestApk=path/to/v29.apk` | All tests, including ones that build a real game. Add `-PtestV14=path/to/V14.zip` for the v14 ones, and `-PtestModels=folder` to import and draw every `.glb` in a folder |
 
 To sign Android releases with your own key, add a `keystore.properties` file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Without it, the debug key is used.
 

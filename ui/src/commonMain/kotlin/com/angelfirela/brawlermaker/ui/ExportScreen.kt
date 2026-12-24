@@ -29,7 +29,7 @@ fun ExportScreen(state: AppState) = CenteredPage {
                 for (brawler in state.selected) Row(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Portrait(state.data?.hero(brawler.portrait)?.icon, 44.dp, brawler.rarity.color)
+                    BrawlerPortrait(state, brawler, 44.dp)
                     Title(brawler.name, size = 18.sp)
                 }
             }
@@ -52,7 +52,7 @@ fun ExportScreen(state: AppState) = CenteredPage {
         is ExportStatus.Running -> Panel(Modifier.fillMaxWidth()) {
             SectionTitle(export.stage.label)
             ProgressBar(export.progress)
-            Body(if (state.platform.canInstall) "Keep the app open. This can take a minute on slower phones." else "This usually takes a few seconds.")
+            Body(if (state.platform.canInstall) "Keep the app open. This can take a minute on slower phones." else if (state.selected.any { it.customPortrait != null }) "This can take a minute, because of the custom portraits." else "This usually takes a few seconds.")
         }
         is ExportStatus.Failed -> {
             Panel(Modifier.fillMaxWidth()) {

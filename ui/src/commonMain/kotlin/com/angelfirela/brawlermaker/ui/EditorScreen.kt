@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -50,6 +51,7 @@ import com.angelfirela.brawlermaker.core.Flight
 import com.angelfirela.brawlermaker.core.GameData
 import com.angelfirela.brawlermaker.core.Limits
 import com.angelfirela.brawlermaker.core.ModelPack
+import com.angelfirela.brawlermaker.core.Move
 import com.angelfirela.brawlermaker.core.Rarity
 import com.angelfirela.brawlermaker.core.Skill
 import com.angelfirela.brawlermaker.core.SkillStyle
@@ -81,7 +83,7 @@ fun EditorScreen(state: AppState) {
                 Modifier.weight(1f).widthIn(max = 1120.dp).fillMaxWidth().padding(horizontal = if (wide) 16.dp else 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (wide) PreviewCard(brawler, game, Modifier.width(300.dp).padding(top = 8.dp))
+                if (wide) PreviewCard(state, brawler, game, Modifier.width(300.dp).padding(top = 8.dp))
                 AnimatedContent(
                     state.step, Modifier.weight(1f).fillMaxHeight(),
                     transitionSpec = {
@@ -100,12 +102,12 @@ fun EditorScreen(state: AppState) {
                             when (step) {
                                 Step.BASICS -> Basics(state, brawler)
                                 Step.LOOK -> Look(state, brawler, game)
-                                Step.ATTACK -> SkillEditor(brawler.attack, false, brawler, game) { state.update { copy(attack = it) } }
+                                Step.ATTACK -> SkillEditor(state, brawler.attack, false, brawler, game) { state.update { copy(attack = it) } }
                                 Step.SUPER -> {
-                                    SkillEditor(brawler.superSkill, true, brawler, game) { state.update { copy(superSkill = it) } }
+                                    SkillEditor(state, brawler.superSkill, true, brawler, game) { state.update { copy(superSkill = it) } }
                                     if (game.starPowers.isNotEmpty()) StarPowerPanel(state, brawler, game)
                                 }
-                                Step.REVIEW -> Review(brawler, game, showCard = !wide)
+                                Step.REVIEW -> Review(state, brawler, game, showCard = !wide)
                             }
                         }
                         EdgeScrollbar(scroll)
@@ -198,7 +200,7 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
     }
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("3D model")
-        ModelPreview(state, brawler, game, imported?.getOrNull())
+        ModelPreview(state, brawler, imported?.getOrNull())
         val custom = brawler.customModel != null
         if (custom) ChoiceRow("Model", brawler.customModelName ?: "Imported model", null, null, brawler.rarity.color, { picker = "model" }) {
             LoadedPortrait(imported, 52.dp, brawler.rarity.color) { imported?.getOrNull()?.let { state.pictures?.load(it) } }
@@ -211,10 +213,27 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
         NumberInput("Size", brawler.size, { state.update { copy(size = it) } }, 50..300, Limits.size, 2, hint = "${(brawler.size / 1.16f).roundToInt()}%")
     }
     ImportedModel(state, brawler, game, imported)
+    if (brawler.customModel != null || model?.isProp == true) MoveSwitches(state, brawler)
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("Portrait")
+        val possible = remember(game) { game.takesCustomPortraits }
         val hero = game.hero(brawler.portrait)
-        ChoiceRow("Icon in menus", hero?.name ?: brawler.portrait, null, hero?.icon, brawler.rarity.color, { picker = "portrait" })
+        val own = brawler.customPortrait != null && possible
+        ChoiceRow(
+            "Icon in menus", if (own) "Your own portrait" else hero?.name ?: brawler.portrait, null, hero?.icon, brawler.rarity.color, { picker = "portrait" },
+        ) { BrawlerPortrait(state, brawler, 52.dp) }
+        if (possible) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BrawlButton("Import picture", state::importPortrait, size = 14.sp, padding = smallPadding)
+            BrawlButton(
+                "Use the 3D model", { state.portraitFromModel(imported?.getOrNull()) }, size = 14.sp, padding = smallPadding,
+                enabled = brawler.customModel == null || imported?.isSuccess == true,
+            )
+            if (own) BrawlButton("Reset", { state.update { copy(customPortrait = null) } }, color = Palette.red, size = 14.sp, padding = smallPadding)
+        }
+        Body(
+            if (possible) "Pictures with a clear background look the most like the game's own." else "Your own portraits need a full v29 game, not just its CSV files.",
+            size = 13.sp,
+        )
     }
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("Texture")
@@ -244,7 +263,7 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
                 val hero = skin.hero
                 val own = customModel != null
                 copy(
-                    model = skin.id, customModel = null, customModelName = null,
+                    model = skin.id, customModel = null, customModelName = null, stillMoves = emptySet(),
                     customTexture = if (own) null else customTexture,
                     // Newer brawlers come with a size of their own, which wouldn't fit a skin.
                     size = if (own) (hero ?: game.defaultHero).size else size,
@@ -259,7 +278,7 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
         }
         "portrait" -> PickerDialog(
             "Choose a portrait", remember(game) { game.heroes.map { Choice(it.id, it.name, null, it.icon) } }, brawler.portrait,
-            { state.update { copy(portrait = it) }; picker = null }, { picker = null },
+            { state.update { copy(portrait = it, customPortrait = null) }; picker = null }, { picker = null },
         )
     }
 }
@@ -347,9 +366,33 @@ private fun ImportedModel(state: AppState, brawler: Brawler, game: GameData, imp
                 state::importModel, size = 14.sp, padding = smallPadding, enabled = possible && !state.importingModel,
             )
             if (brawler.customModel != null) {
-                BrawlButton("Remove", { state.update { copy(customModel = null, customModelName = null, customTexture = null) } }, color = Palette.red, size = 14.sp, padding = smallPadding)
+                BrawlButton("Remove", { state.update { copy(customModel = null, customModelName = null, customTexture = null, stillMoves = emptySet()) } }, color = Palette.red, size = 14.sp, padding = smallPadding)
             }
         }
+    }
+}
+
+/** Turning off moves that look wrong, like a walk that makes a tank waddle. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoveSwitches(state: AppState, brawler: Brawler) {
+    Panel(Modifier.fillMaxWidth()) {
+        SectionTitle("Animations")
+        Body("Turn off the ones that look wrong on this model. It keeps still instead.", size = 14.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (moves in Move.switches) {
+                val on = moves.none { it in brawler.stillMoves }
+                val shape = RoundedCornerShape(8.dp)
+                val feel = rememberFeel()
+                Box(
+                    feel.motion.clip(shape).background(if (on) Palette.green else Palette.field).then(feel.glow).border(2.5.dp, feel.outline(), shape)
+                        .toggleable(on, feel.interaction, null, role = Role.Switch) { state.update { copy(stillMoves = if (it) stillMoves - moves else stillMoves + moves) } }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                ) { Title(moves.first().label + if (on) "" else " off", size = 14.sp, color = if (on) Color.White else Palette.muted) }
+            }
+        }
+        if (brawler.stillMoves.isEmpty()) BrawlButton("All off", { state.update { copy(stillMoves = Move.entries.toSet()) } }, color = Palette.grey, size = 13.sp, padding = smallPadding)
+        else BrawlButton("All on", { state.update { copy(stillMoves = emptySet()) } }, color = Palette.grey, size = 13.sp, padding = smallPadding)
     }
 }
 
@@ -368,7 +411,7 @@ private fun skinChoices(game: GameData, pictures: Pictures?, wornBy: SkinOption?
 }
 
 @Composable
-private fun SkillEditor(skill: Skill, isSuper: Boolean, brawler: Brawler, game: GameData, onChange: (Skill) -> Unit) {
+private fun SkillEditor(state: AppState, skill: Skill, isSuper: Boolean, brawler: Brawler, game: GameData, onChange: (Skill) -> Unit) {
     var picker by remember { mutableStateOf<String?>(null) }
     val style = game.style(skill.style)
     val word = if (isSuper) "super" else "attack"
@@ -381,7 +424,7 @@ private fun SkillEditor(skill: Skill, isSuper: Boolean, brawler: Brawler, game: 
                 "Projectile", projectile?.label ?: skill.projectile.orEmpty(), if (skill.projectile == null) "The $word's own" else null,
                 projectile?.hero?.icon, brawler.rarity.color, { picker = "projectile" },
             )
-            AttackPreview(skill, style, projectile?.flight ?: Flight.DEFAULT, game.hero(brawler.portrait)?.icon, brawler.rarity.color)
+            AttackPreview(skill, style, projectile?.flight ?: Flight.DEFAULT, brawler.rarity.color) { BrawlerPortrait(state, brawler, 44.dp, it) }
         } else Body("This one doesn't fire normal projectiles, so there's less to change.", size = 13.sp)
     }
     Panel(Modifier.fillMaxWidth()) {
@@ -439,8 +482,8 @@ private fun StarPowerPanel(state: AppState, brawler: Brawler, game: GameData) {
 }
 
 @Composable
-private fun Review(brawler: Brawler, game: GameData, showCard: Boolean) {
-    if (showCard) PreviewCard(brawler, game, Modifier.fillMaxWidth())
+private fun Review(state: AppState, brawler: Brawler, game: GameData, showCard: Boolean) {
+    if (showCard) PreviewCard(state, brawler, game, Modifier.fillMaxWidth())
     val problems = game.problems(brawler)
     if (problems.isNotEmpty()) Panel(Modifier.fillMaxWidth()) {
         SectionTitle("Before you save")
@@ -478,10 +521,10 @@ private fun Line(label: String, value: String) = Row(horizontalArrangement = Arr
 }
 
 @Composable
-fun PreviewCard(brawler: Brawler, game: GameData, modifier: Modifier = Modifier) {
+fun PreviewCard(state: AppState, brawler: Brawler, game: GameData, modifier: Modifier = Modifier) {
     Panel(modifier) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Portrait(game.hero(brawler.portrait)?.icon, 150.dp, brawler.rarity.color)
+            BrawlerPortrait(state, brawler, 150.dp)
             Title(brawler.name.ifBlank { "New brawler" }, size = 26.sp, align = TextAlign.Center, maxLines = 2)
             Title(brawler.rarity.label, size = 16.sp, color = brawler.rarity.color)
             if (brawler.title.isNotBlank()) Body(brawler.title, align = TextAlign.Center)

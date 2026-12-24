@@ -13,7 +13,8 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
         .associateWith { CsvTable(game.files.read(it) ?: ByteArray(0)) }
     /** Files the game doesn't have yet: imported textures and rebuilt models. */
     private val added = LinkedHashMap<String, ByteArray>()
-    private val props = HashMap<String, Prop>()
+    private val props = HashMap<Pair<String, Set<Move>>, Prop>()
+    private val icons = LinkedHashMap<String, Picture>()
     private var animations: CsvTable? = null
     private val taken = game.takenNames.toHashSet()
     private var sortOrder = game.nextSortOrder
@@ -31,6 +32,7 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             texts.forEach { (path, table) -> put(path, table.toBytes()) }
             animations?.let { put(GameData.ANIMATIONS, it.toBytes()) }
             putAll(added)
+            if (icons.isNotEmpty()) putAll(IconSheet.add(game.files, icons))
         }
     }
 
@@ -118,9 +120,17 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             "Scale" to "${brawler.size}",
             "TID" to tid,
             "IconSWF" to "sc/ui.sc",
-            "IconExportName" to (game.hero(brawler.portrait) ?: game.defaultHero).icon,
+            "IconExportName" to (icon(id, brawler) ?: (game.hero(brawler.portrait) ?: game.defaultHero).icon),
         )
         tables.getValue("characters").append(game.defaultHero.row, values)
+    }
+
+    /** The name of the brawler's own icon, or null when it uses one of the game's. */
+    private fun icon(id: String, brawler: Brawler): String? {
+        val fileName = brawler.customPortrait?.takeIf { game.takesCustomPortraits } ?: return null
+        val picture = readTexture(fileName)?.let(Picture::fromPng)
+            ?: throw BrawlerMakerException("${brawler.name}: the imported portrait is missing. Import it again.")
+        return "hero_icon_bm_${id.lowercase()}".also { icons[it] = picture }
     }
 
     private fun addSkin(id: String, brawler: Brawler) {
@@ -134,14 +144,14 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             gameName
         }
         val look = LinkedHashMap<String, String>()
-        val propTexture = texture?.takeIf { it.isProp }?.let { prop(it).texture }.orEmpty()
+        val propTexture = texture?.takeIf { it.isProp }?.let { prop(it, brawler.stillMoves).texture }.orEmpty()
         val own = brawler.customModel?.let { customModel(id, brawler, it) }
         for (column in TEXTURE_COLUMNS) {
             look[column] = custom ?: own?.texture ?: texture?.row?.get(column).orEmpty().ifEmpty { if (column.endsWith("Texture")) propTexture else "" }
         }
         if (custom == null && own == null) look["MaterialsFile"] = texture?.row?.get("MaterialsFile").orEmpty()
         // Projectile overrides on the skin would win over the ones chosen for the skills.
-        val conf = PROJECTILE_COLUMNS.associateWith { "" } + (own?.columns ?: movesOf(model)) + mapOf("Name" to "${id}Default", "Character" to id)
+        val conf = PROJECTILE_COLUMNS.associateWith { "" } + (own?.columns ?: movesOf(model, brawler.stillMoves)) + mapOf("Name" to "${id}Default", "Character" to id)
 
         val skins = tables.getValue("skins")
         if (own != null) {
@@ -163,8 +173,8 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
      * What to change in a skin so a brawler can use its model. The game crashes when an animation it wants
      * to show is missing, so every one that Shelly has must be there.
      */
-    private fun movesOf(model: SkinOption): Map<String, String> {
-        val changes = if (model.isProp) prop(model).columns else emptyMap()
+    private fun movesOf(model: SkinOption, still: Set<Move>): Map<String, String> {
+        val changes = if (model.isProp) prop(model, still).columns else emptyMap()
         val idle = changes["IdleAnim"] ?: model.conf["IdleAnim"]
         val needed = game.skin(game.defaultHero.defaultSkin)?.conf ?: return changes
         val filled = needed.columns.filter { it.endsWith("Anim") && needed[it].isNotEmpty() && model.conf[it].isEmpty() }
@@ -173,21 +183,22 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
 
     private class Prop(val columns: Map<String, String>, val texture: String?)
 
-    /** Adds the brawler version of a piece of scenery to the game, once however many brawlers use it. */
-    private fun prop(skin: SkinOption): Prop = props.getOrPut(skin.modelPath) {
-        val name = skin.modelPath.substringAfterLast('/').removeSuffix(".scw")
+    /** Adds the brawler version of a piece of scenery to the game, once for every way it's used. */
+    private fun prop(skin: SkinOption, still: Set<Move>): Prop = props.getOrPut(skin.modelPath to still) {
+        val variant = if (still.isEmpty()) "" else "_" + Move.entries.joinToString("") { if (it in still) "0" else "1" }
+        val name = skin.modelPath.substringAfterLast('/').removeSuffix(".scw") + variant
         val model = try {
             PropModel(game.files.read(skin.modelPath) ?: ByteArray(0))
         } catch (e: RuntimeException) {
             throw BrawlerMakerException("The ${skin.label} model can't be used in this version of the game.", e)
         }
-        Prop(addModel("prop_$name", model.model(), model.clips()), model.texture)
+        Prop(addModel("prop_$name", model.model(), model.clips(still)), model.texture)
     }
 
     private fun customModel(id: String, brawler: Brawler, fileName: String): Prop {
         val packed = readTexture(fileName)
             ?: throw BrawlerMakerException("${brawler.name}: the imported model is missing. Import it again.")
-        val built = CustomModel.open(packed).build()
+        val built = CustomModel.open(packed).build(brawler.stillMoves)
         val name = "model_${id.lowercase()}"
         added["sc3d/bm_$name.png"] = built.texture
         val columns = addModel(name, built.model, built.clips)

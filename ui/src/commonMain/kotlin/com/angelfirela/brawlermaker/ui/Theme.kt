@@ -242,11 +242,11 @@ private fun starPath(radius: Float) = Path().apply {
     close()
 }
 
-/** A brawler's portrait, or [picture] instead, on its colour. Games with unknown brawlers fall back to a star. */
+/** A brawler's portrait, or [picture] instead (up to the edges with [fill]), on its colour. Games with unknown brawlers fall back to a star. */
 @Composable
 fun Portrait(
     icon: String?, size: Dp, color: Color = Palette.panelLight, modifier: Modifier = Modifier,
-    picture: ImageBitmap? = null, loading: Boolean = false,
+    picture: ImageBitmap? = null, loading: Boolean = false, fill: Boolean = false,
 ) {
     val image = icon?.let { Res.allDrawableResources[it] }
     val shape = RoundedCornerShape(8.dp)
@@ -257,7 +257,9 @@ fun Portrait(
         contentAlignment = Alignment.Center,
     ) {
         if (loading) return@Box
-        if (picture != null) Image(picture, null, Modifier.fillMaxSize().padding(2.dp))
+        if (picture != null) {
+            Image(picture, null, Modifier.fillMaxSize().padding(if (fill) 0.dp else 2.dp))
+        }
         else if (image != null) Image(painterResource(image), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Image(painterResource(Res.drawable.star), null, Modifier.size(size * 0.6f))
     }

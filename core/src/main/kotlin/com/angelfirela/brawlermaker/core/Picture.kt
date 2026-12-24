@@ -5,7 +5,9 @@ import java.io.DataOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.CRC32
+import java.util.zip.DataFormatException
 import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 /** Pixels as 0xAARRGGBB, top row first. */
 class Picture(val width: Int, val height: Int, val pixels: IntArray) {
@@ -35,6 +37,34 @@ class Picture(val width: Int, val height: Int, val pixels: IntArray) {
         }
         return Picture(newWidth, newHeight, out)
     }
+
+    /** This picture as a square portrait, placed the way the game will show it. */
+    fun asPortrait(size: Int): Picture = IconSheet.fit(this, size, size).unmultiplied()
+
+    /** A part of this picture, clear where it goes over the edge. */
+    internal fun cut(left: Int, top: Int, newWidth: Int, newHeight: Int) = Picture(newWidth, newHeight, IntArray(newWidth * newHeight) { i ->
+        val x = left + i % newWidth
+        val y = top + i / newWidth
+        if (x in 0 until width && y in 0 until height) this[x, y] else 0
+    })
+
+    /** This picture, made smaller if one of its sides is longer than [longest]. */
+    fun within(longest: Int): Picture {
+        val scale = longest.toDouble() / maxOf(width, height)
+        if (scale >= 1) return this
+        fun fit(side: Int) = Math.round(side * scale).toInt().coerceAtLeast(1)
+        // Clear pixels have a color too, and it must not leak into the edges.
+        return premultiplied().resized(fit(width), fit(height)).unmultiplied()
+    }
+
+    /** With colors multiplied by their opacity, which is how the game stores them. */
+    internal fun premultiplied() = mapped { channel, alpha -> (channel * alpha + 127) / 255 }
+    private fun unmultiplied() = mapped { channel, alpha -> if (alpha == 0) 0 else (channel * 255 / alpha).coerceAtMost(255) }
+
+    private inline fun mapped(change: (Int, Int) -> Int) = Picture(width, height, IntArray(pixels.size) { i ->
+        val alpha = pixels[i] ushr 24
+        (0..2).fold(alpha shl 24) { all, c -> all or (change(pixels[i] ushr (c * 8) and 0xFF, alpha) shl (c * 8)) }
+    })
 
     fun toPng(): ByteArray {
         val raw = ByteArray((width * 4 + 1) * height)
@@ -71,6 +101,38 @@ class Picture(val width: Int, val height: Int, val pixels: IntArray) {
 
     companion object {
         fun plain(color: Int, size: Int = 4) = Picture(size, size, IntArray(size * size) { color })
+
+        /** Reads back what [toPng] made, which is all this app keeps. Other files give null. */
+        fun fromPng(bytes: ByteArray): Picture? = try {
+            val data = ByteBuffer.wrap(bytes)
+            require(data.getLong() == PNG && data.getInt() == 13 && data.getInt() == 0x49484452)
+            val width = data.getInt()
+            val height = data.getInt()
+            require(width in 1..4096 && height in 1..4096 && data.getInt() == 0x08060000 && data.get().toInt() == 0)
+            data.getInt()
+            val packed = data.getInt()
+            require(data.getInt() == 0x49444154)
+            val raw = ByteArray((width * 4 + 1) * height)
+            val inflater = Inflater()
+            try {
+                inflater.setInput(bytes, data.position(), packed)
+                var done = 0
+                while (done < raw.size) done += inflater.inflate(raw, done, raw.size - done).also { require(it > 0) }
+            } finally {
+                inflater.end()
+            }
+            val rows = ByteBuffer.wrap(raw)
+            Picture(width, height, IntArray(width * height) { i ->
+                if (i % width == 0) require(rows.get().toInt() == 0)
+                Integer.rotateRight(rows.getInt(), 8) // From RGBA to ARGB.
+            })
+        } catch (_: RuntimeException) {
+            null
+        } catch (_: DataFormatException) {
+            null
+        }
+
+        private const val PNG = -0x76afb1b8f2f5e5f6L
 
         /** Reads one of the game's `.ktx` textures, taking the smallest version that is still [wanted] pixels wide. */
         fun fromKtx(bytes: ByteArray, wanted: Int): Picture? {

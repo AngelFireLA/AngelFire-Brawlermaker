@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.angelfirela.brawlermaker.core.Brawler
 import com.angelfirela.brawlermaker.core.CustomModel
 import com.angelfirela.brawlermaker.core.GameData
+import com.angelfirela.brawlermaker.core.Library
 import com.angelfirela.brawlermaker.core.ModelPack
 import com.angelfirela.brawlermaker.core.ModelPictures
 import com.angelfirela.brawlermaker.core.Picture
@@ -58,10 +59,10 @@ internal fun readPicture(bytes: ByteArray): Picture? = try {
     null
 }
 
-private fun Picture.toImage(): ImageBitmap = toPng().decodeToImageBitmap()
+internal fun Picture.toImage(): ImageBitmap = toPng().decodeToImageBitmap()
 
 /** Pictures of a game's skins, drawn from its 3D models when they're first needed. */
-class Pictures(game: GameData) {
+class Pictures(private val game: GameData) {
     /** [image] is null when the skin can't be drawn, for example without the game's 3D files. */
     class Drawn(val image: ImageBitmap?)
 
@@ -87,6 +88,13 @@ class Pictures(game: GameData) {
 
     suspend fun scene(model: CustomModel, customTexture: ByteArray?): Scene? = withContext(workers) { drawer.sceneOf(model, customTexture) }
 
+    /** What [brawler] looks like in the game. [custom] is its imported model, if it has one. */
+    suspend fun sceneOf(library: Library, brawler: Brawler, custom: CustomModel?): Scene? {
+        val texture = withContext(Dispatchers.IO) { brawler.customTexture?.let(library::readTexture) }
+        if (custom != null) return scene(custom, texture)
+        return game.skin(brawler.model)?.let { scene(it, game.skin(brawler.texture) ?: it, texture) }
+    }
+
     suspend fun draw(scene: Scene, degrees: Float): ImageBitmap = withContext(workers) { scene.draw(LARGE, degrees.toDouble()).toImage() }
 
     private fun key(model: SkinOption, texture: SkinOption) = "${model.id} ${texture.id}"
@@ -106,6 +114,17 @@ fun SkinPortrait(pictures: Pictures?, model: SkinOption?, texture: SkinOption?, 
     Portrait(model.hero?.icon, size, color, picture = drawn?.image, loading = drawn == null)
 }
 
+/** The brawler's own portrait if the open game can show it, or else the icon it uses from the game. */
+@Composable
+fun BrawlerPortrait(state: AppState, brawler: Brawler, size: Dp, modifier: Modifier = Modifier) {
+    val game = state.data
+    val icon = game?.hero(brawler.portrait)?.icon
+    val name = brawler.customPortrait?.takeIf { game == null || remember(game) { game.takesCustomPortraits } }
+        ?: return Portrait(icon, size, brawler.rarity.color, modifier)
+    val drawn by produceState(state.readyPortrait(name), name) { value = state.portrait(name) }
+    Portrait(icon, size, brawler.rarity.color, modifier, picture = drawn?.image, loading = drawn == null, fill = true)
+}
+
 /** A picture that [load] gets, on the usual tile. */
 @Composable
 fun LoadedPortrait(key: Any?, size: Dp, color: Color = Palette.panelLight, load: suspend () -> Pictures.Drawn?) {
@@ -115,7 +134,7 @@ fun LoadedPortrait(key: Any?, size: Dp, color: Color = Palette.panelLight, load:
 
 /** What the brawler will look like in the game. Dragging sideways turns it. */
 @Composable
-fun ModelPreview(state: AppState, brawler: Brawler, game: GameData, custom: CustomModel?, modifier: Modifier = Modifier) {
+fun ModelPreview(state: AppState, brawler: Brawler, custom: CustomModel?, modifier: Modifier = Modifier) {
     val pictures = state.pictures ?: return
     var scene by remember { mutableStateOf<Scene?>(null) }
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -123,9 +142,7 @@ fun ModelPreview(state: AppState, brawler: Brawler, game: GameData, custom: Cust
     var turn by remember { mutableFloatStateOf(25f) }
     LaunchedEffect(pictures, brawler.model, brawler.texture, brawler.customTexture, brawler.customModel, custom) {
         if (brawler.customModel != null && custom == null) return@LaunchedEffect
-        val texture = withContext(Dispatchers.IO) { brawler.customTexture?.let(state.library::readTexture) }
-        val skin = game.skin(brawler.model)
-        val next = if (custom != null) pictures.scene(custom, texture) else skin?.let { pictures.scene(it, game.skin(brawler.texture) ?: it, texture) }
+        val next = pictures.sceneOf(state.library, brawler, custom)
         failed = next == null
         scene = next
     }

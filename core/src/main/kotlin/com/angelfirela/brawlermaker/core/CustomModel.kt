@@ -100,7 +100,8 @@ class CustomModel private constructor(glb: ByteArray, private val texturePng: By
     /** Files to add next to the game's own models, and the animations made from them. */
     internal class Built(val model: ByteArray, val texture: ByteArray, val clips: List<MoveClip>)
 
-    internal fun build(): Built {
+    /** The game crashes without one of the moves, so in the [still] ones the model just holds its pose. */
+    internal fun build(still: Set<Move> = emptySet()): Built {
         val used = usedBones
         val number = used.withIndex().associate { (i, bone) -> bone to i }
         val joints = used.mapIndexed { i, bone -> Scw.Joint("part_${i + 1}", shrink * model.bones[bone].inverse) } +
@@ -144,10 +145,14 @@ class CustomModel private constructor(glb: ByteArray, private val texturePng: By
             Scw.Chunk("HEAD", Scw.head(0, MATERIALS_FILE)), Scw.Chunk("GEOM", Scw.geometryBytes(body)),
             Scw.Chunk("NODE", Scw.nodeBytes(nodes)), Scw.Chunk("WEND", ByteArray(0)),
         )).toBytes()
-        return Built(bytes, texturePng ?: Picture.plain(-1, 64).toPng(), Move.entries.map(::clip))
+        return Built(bytes, texturePng ?: Picture.plain(-1, 64).toPng(), Move.entries.map { clip(it, it in still) })
     }
 
-    private fun clip(move: Move): MoveClip {
+    private fun clip(move: Move, still: Boolean): MoveClip {
+        if (still) {
+            val pose = pose(clips[Move.IDLE], 0.0)
+            return MoveClip.of(move, move.frames, bonesAt({ pose }))
+        }
         val own = clips[move]
         if (own != null) {
             val length = Math.round(own.seconds.coerceAtMost(MAX_SECONDS.toDouble()) * FPS).toInt().coerceAtLeast(1)
@@ -156,9 +161,9 @@ class CustomModel private constructor(glb: ByteArray, private val texturePng: By
         }
         // No animation for this one: hold the closest pose there is and move the model as a whole.
         val start = when (move) { Move.WIN_LOOP -> clips[Move.WIN]; Move.LOSE_LOOP -> clips[Move.LOSE]; else -> null }
-        val still = start?.let { pose(it, it.seconds.coerceAtMost(MAX_SECONDS.toDouble())) } ?: pose(clips[Move.IDLE], 0.0)
+        val from = start?.let { pose(it, it.seconds.coerceAtMost(MAX_SECONDS.toDouble())) } ?: pose(clips[Move.IDLE], 0.0)
         val held = start != null
-        return MoveClip.of(move, move.frames, bonesAt({ still }) { step ->
+        return MoveClip.of(move, move.frames, bonesAt({ from }) { step ->
             if (held && move == Move.LOSE_LOOP) Matrix.IDENTITY else move.motion(step.toDouble() / move.frames, height)
         })
     }

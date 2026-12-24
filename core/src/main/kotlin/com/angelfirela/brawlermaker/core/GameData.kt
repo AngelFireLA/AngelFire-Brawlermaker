@@ -42,7 +42,7 @@ class SkillStyle(
 
 class SkinOption(val id: String, val label: String, val hero: Hero?, internal val row: CsvRow, internal val conf: CsvRow) {
     /** Scenery like the football has no animations, and has to be rebuilt before a brawler can use it. */
-    internal val isProp get() = conf["IdleAnim"].isEmpty()
+    val isProp: Boolean get() = conf["IdleAnim"].isEmpty()
     internal val modelPath get() = "sc3d/" + conf["Model"].substringBefore(':')
 }
 
@@ -72,6 +72,9 @@ class GameData private constructor(
 
     /** Imported models borrow the game's own material, so its 3D files must be there. */
     val takesCustomModels: Boolean by lazy { files.read(CustomModel.MATERIALS_FILE) != null && files.read(ANIMATIONS) != null }
+
+    /** Whether brawlers can have an icon that isn't in the game yet. */
+    val takesCustomPortraits: Boolean by lazy { IconSheet.fits(files, defaultHero.icon) }
 
     fun hero(id: String) = heroById[id]
     fun style(id: String) = styleById[id]

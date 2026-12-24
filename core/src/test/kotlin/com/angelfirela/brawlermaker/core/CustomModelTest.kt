@@ -191,6 +191,21 @@ class CustomModelTest {
         assertTrue("the app's own walk is used", walk.nodes.first().frames.map { it.position }.distinct().size > 5)
     }
 
+    @Test fun `moves that are turned off stand still`() {
+        val (packed, _) = CustomModel.import(robot(), ::decodePicture)
+        fun poses(clip: MoveClip) = Scw.read(clip.bytes).nodes.maxOf { node -> node.frames.map { it.position to it.rotation }.distinct().size }
+        val model = CustomModel.open(packed)
+        val normal = model.build().clips.associateBy { it.move }
+        val off = setOf(Move.WALK, Move.LOSE, Move.LOSE_LOOP)
+        val changed = model.build(off).clips.associateBy { it.move }
+        assertEquals("the game needs every move", Move.entries.toSet(), changed.keys)
+        for (move in Move.entries) {
+            if (move in off) assertEquals(move.label, 1, poses(changed.getValue(move)))
+            else assertArrayEquals(move.label, normal.getValue(move).bytes, changed.getValue(move).bytes)
+        }
+        assertTrue(poses(normal.getValue(Move.WALK)) > 1)
+    }
+
     @Test fun `things hidden far below the floor don't shrink the brawler`() {
         fun height(vararg hidden: Double): Double {
             val glb = GlbMaker().run {

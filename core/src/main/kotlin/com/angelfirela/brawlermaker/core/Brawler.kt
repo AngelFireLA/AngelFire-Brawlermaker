@@ -50,6 +50,10 @@ data class Brawler(
     val customModelName: String? = null,
     /** File name of an imported texture, which wins over [texture]. */
     val customTexture: String? = null,
+    /** File name of an imported picture, which wins over [portrait] in games that can show it. */
+    val customPortrait: String? = null,
+    /** Moves in which an imported model or scenery stands still instead. */
+    val stillMoves: Set<Move> = emptySet(),
     val attack: Skill,
     val superSkill: Skill,
     /** Star power to copy in games that need one, or null for the one that belongs to the attack. */

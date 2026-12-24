@@ -17,6 +17,7 @@ import com.angelfirela.brawlermaker.core.GameFiles
 import com.angelfirela.brawlermaker.core.Library
 import com.angelfirela.brawlermaker.core.ModelPack
 import com.angelfirela.brawlermaker.core.PackModel
+import com.angelfirela.brawlermaker.core.Picture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 enum class Screen { HOME, EDITOR, EXPORT, ABOUT }
 
@@ -269,6 +271,31 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
         update { copy(customTexture = name) }
     }
 
+    fun importPortrait() = guarded("Can't use that picture") {
+        val picked = platform.openFile("Choose a picture", listOf("png", "jpg", "jpeg", "webp")) ?: return@guarded
+        val name = withContext(Dispatchers.Default) {
+            library.savePortrait(readPicture(picked.readLimited()) ?: throw BrawlerMakerException("That picture can't be read. Try a PNG or JPEG."))
+        }
+        update { copy(customPortrait = name) }
+    }
+
+    /** Makes a portrait from the brawler's own look, for models that the game has no icon for. */
+    fun portraitFromModel(custom: CustomModel?) = guarded("Can't use that model") {
+        val brawler = draft ?: return@guarded
+        val scene = pictures?.sceneOf(library, brawler, custom) ?: throw BrawlerMakerException("The model can't be drawn, so it can't be a portrait either.")
+        val name = withContext(Dispatchers.Default) { library.savePortrait(scene.portrait()) }
+        update { copy(customPortrait = name) }
+    }
+
+    private val portraits = ConcurrentHashMap<String, Pictures.Drawn>()
+
+    fun readyPortrait(name: String): Pictures.Drawn? = portraits[name]
+
+    /** The picture behind a [Brawler.customPortrait]. */
+    suspend fun portrait(name: String): Pictures.Drawn = withContext(Dispatchers.IO) {
+        portraits.getOrPut(name) { Pictures.Drawn(library.readTexture(name)?.let(Picture::fromPng)?.asPortrait(300)?.toImage()) }
+    }
+
     fun importModel() = guarded("Can't use that model") {
         val picked = platform.openFile("Choose a .glb model", listOf("glb")) ?: return@guarded
         importingModel = true
@@ -277,7 +304,10 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
                 library.saveModel(CustomModel.import(picked.readLimited(), ::readPicture).first)
             }
             // A texture made for the previous model wouldn't fit this one.
-            update { copy(customModel = name, customModelName = picked.name, customTexture = null) }
+            update {
+                // A new version of the same model most likely has the same problems.
+                copy(customModel = name, customModelName = picked.name, customTexture = null, stillMoves = if (customModel == null) emptySet() else stillMoves)
+            }
         } finally {
             importingModel = false
         }
@@ -312,7 +342,7 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
         importingModel = true
         try {
             val name = withContext(Dispatchers.Default) { library.saveModel(CustomModel.import(from.model(model.id), ::readPicture).first) }
-            update { copy(customModel = name, customModelName = model.name, customTexture = null, size = model.size) }
+            update { copy(customModel = name, customModelName = model.name, customTexture = null, size = model.size, stillMoves = emptySet()) }
         } finally {
             importingModel = false
         }

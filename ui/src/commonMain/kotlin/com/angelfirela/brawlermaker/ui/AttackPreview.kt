@@ -53,9 +53,9 @@ fun IndeterminateStripes() {
     }
 }
 
-/** A looping top-down view of the attack, with the paths and timing the game itself uses. */
+/** A looping top-down view of the attack, with the paths and timing the game itself uses. [portrait] stands where it starts. */
 @Composable
-fun AttackPreview(skill: Skill, style: SkillStyle, flight: Flight, icon: String?, color: Color, modifier: Modifier = Modifier) {
+fun AttackPreview(skill: Skill, style: SkillStyle, flight: Flight, color: Color, modifier: Modifier = Modifier, portrait: @Composable (Modifier) -> Unit) {
     val shots = remember(skill, style, flight) { shotsOf(skill, style, flight) }
     val totalMs = (shots.maxOf { it.delayMs + it.flightMs } + PAUSE_MS).toInt()
     // Restart when the timing changes, so the loop never jumps mid-way.
@@ -106,7 +106,7 @@ fun AttackPreview(skill: Skill, style: SkillStyle, flight: Flight, icon: String?
                     drawCircle(color, radius, ground - Offset(0f, lift))
                 }
             }
-            Portrait(icon, 44.dp, color, Modifier.offset(x = 16.dp))
+            portrait(Modifier.offset(x = 16.dp))
         }
     }
 }

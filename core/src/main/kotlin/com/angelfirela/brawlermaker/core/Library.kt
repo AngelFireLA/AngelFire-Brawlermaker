@@ -77,12 +77,18 @@ class Library(val root: File) {
         return "${UUID.randomUUID()}.${CustomModel.EXTENSION}".also { File(textures, it).writeBytes(packed) }
     }
 
-    /** A single file holding the brawler, its texture and its model, for sharing. */
+    /** Stores [picture] small enough for an icon and returns the name to put in [Brawler.customPortrait]. */
+    fun savePortrait(picture: Picture): String {
+        textures.mkdirs()
+        return "${UUID.randomUUID()}.png".also { File(textures, it).writeBytes(picture.within(PORTRAIT_SIZE).toPng()) }
+    }
+
+    /** A single file holding the brawler and everything that was imported for it, for sharing. */
     fun toShareFile(brawler: Brawler): ByteArray {
         fun packed(name: String?) = name?.let(::readTexture)?.let { Base64.getEncoder().encodeToString(it) }
         // Versions before models can still open the brawlers that don't use one.
         val format = if (brawler.customModel != null) FORMAT else FORMAT_WITHOUT_MODELS
-        return json.encodeToString(Shared.serializer(), Shared(format, brawler, packed(brawler.customTexture), packed(brawler.customModel))).toByteArray()
+        return json.encodeToString(Shared.serializer(), Shared(format, brawler, packed(brawler.customTexture), packed(brawler.customModel), packed(brawler.customPortrait))).toByteArray()
     }
 
     fun importShared(bytes: ByteArray): Brawler {
@@ -102,8 +108,11 @@ class Library(val root: File) {
             saveModel(packed)
         }
         val texture = shared.brawler.customTexture?.let { importTexture(it, unpacked(shared.texture, "texture")) }
+        val portrait = shared.brawler.customPortrait?.let {
+            savePortrait(Picture.fromPng(unpacked(shared.portrait, "portrait")) ?: throw BrawlerMakerException("That brawler's portrait is damaged."))
+        }
         // A fresh id, so importing never overwrites one of the user's own brawlers.
-        return shared.brawler.coerced().copy(id = UUID.randomUUID().toString(), customTexture = texture, customModel = model, includeInExport = true)
+        return shared.brawler.coerced().copy(id = UUID.randomUUID().toString(), customTexture = texture, customModel = model, customPortrait = portrait, includeInExport = true)
             .also(::save)
     }
 
@@ -115,11 +124,12 @@ class Library(val root: File) {
     private data class Saved(val created: Long, val brawler: Brawler)
 
     @Serializable
-    private data class Shared(val format: Int, val brawler: Brawler, val texture: String? = null, val model: String? = null)
+    private data class Shared(val format: Int, val brawler: Brawler, val texture: String? = null, val model: String? = null, val portrait: String? = null)
 
     companion object {
         const val SHARE_EXTENSION = "brawler"
         val TEXTURE_TYPES = listOf("png", "ktx", "pvr")
+        private const val PORTRAIT_SIZE = 640
         private const val FORMAT = 2
         private const val FORMAT_WITHOUT_MODELS = 1
     }

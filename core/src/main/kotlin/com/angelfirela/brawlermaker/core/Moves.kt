@@ -53,7 +53,14 @@ enum class Move(
         }
     }
 
-    private companion object { const val SAD_SQUASH = 0.35 }
+    companion object {
+        private const val SAD_SQUASH = 0.35
+
+        /** What the user can turn off. Winning and losing go on in a loop, which belongs with how they start. */
+        val switches: List<Set<Move>> = listOf(
+            setOf(IDLE), setOf(WALK), setOf(ATTACK), setOf(SUPER), setOf(PUSHED), setOf(WIN, WIN_LOOP), setOf(LOSE, LOSE_LOOP),
+        )
+    }
 }
 
 /** An animation file for [move]. [last] is where it stops; looping ones hold a copy of their first frame after it. */

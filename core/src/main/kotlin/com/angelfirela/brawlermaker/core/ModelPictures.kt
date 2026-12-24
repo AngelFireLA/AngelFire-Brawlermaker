@@ -10,6 +10,23 @@ import kotlin.math.sqrt
 class Scene internal constructor(private val parts: List<Part>) {
     internal class Part(val positions: DoubleArray, val normals: DoubleArray, val uvs: DoubleArray, val triangles: IntArray, val texture: Picture?, val color: Int)
 
+    /** The head and shoulders, or all of something that isn't built like a person. */
+    fun portrait(): Picture {
+        val whole = draw(PORTRAIT_SIZE, 20.0)
+        fun solid(x: Int, y: Int) = whole[x, y] ushr 24 > 128
+        val side = 0 until PORTRAIT_SIZE
+        val rows = side.filter { y -> side.any { x -> solid(x, y) } }
+        val columns = side.filter { x -> side.any { y -> solid(x, y) } }
+        if (rows.isEmpty()) return whole
+        val height = rows.last() - rows.first() + 1
+        val width = columns.last() - columns.first() + 1
+        if (height < width * 1.15) return whole.cut(columns.first(), rows.first(), width, height)
+        val size = (height * 0.6).toInt().coerceAtLeast(1)
+        // Around the head, because a big weapon can move the middle of the model away from it.
+        val head = (rows.first() until rows.first() + height / 3).flatMap { y -> side.filter { x -> solid(x, y) } }
+        return whole.cut((head.average() - size / 2.0).toInt(), rows.first(), size, size)
+    }
+
     /** Draws everything from slightly above, turned by [degrees], filling a square with a clear background. */
     fun draw(size: Int, degrees: Double): Picture {
         val big = size * 2 // Drawn twice as large and shrunk, for smooth edges.
@@ -76,6 +93,8 @@ class Scene internal constructor(private val parts: List<Part>) {
         }
         return Picture(big, big, pixels).resized(size, size)
     }
+
+    private companion object { const val PORTRAIT_SIZE = 640 }
 }
 
 /** Draws the skins of a game from its own 3D files. [decode] reads PNG and JPEG. Safe to use from several threads. */

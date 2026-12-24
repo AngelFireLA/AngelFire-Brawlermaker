@@ -80,17 +80,20 @@ internal class PropModel(bytes: ByteArray) {
         ).toBytes()
     }
 
-    fun clips(): List<MoveClip> = Move.entries.map { move ->
+    /** In the [still] moves it doesn't do anything. */
+    fun clips(still: Set<Move> = emptySet()): List<MoveClip> = Move.entries.map { move ->
+        val moves = move !in still
         // The mine cart comes with turning wheels, and the safe with a door that opens.
-        val ownWalk = move == Move.WALK && lastFrame >= LONG_ANIMATION
+        val ownWalk = moves && move == Move.WALK && lastFrame >= LONG_ANIMATION
         val length = if (ownWalk) lastFrame - 1 else move.frames
         fun own(step: Int) = when {
+            !moves -> 0
             ownWalk -> step + 1
             move == Move.WIN -> 1 + (lastFrame - 1).coerceAtLeast(0) * step / length
             move == Move.WIN_LOOP -> lastFrame
             else -> 0
         }
-        fun motion(step: Int) = if (ownWalk) Matrix.IDENTITY else move.motion(step.toDouble() / length, height, isBall)
+        fun motion(step: Int) = if (ownWalk || !moves) Matrix.IDENTITY else move.motion(step.toDouble() / length, height, isBall)
         MoveClip.of(move, length, parts.map { part ->
             part.name to { step: Int ->
                 motion(step) * place * world(part.node, own(step)) * world(part.node, 0).inverse() * place.inverse() * Matrix.translation(part.pivot)

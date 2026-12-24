@@ -6,11 +6,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.use
 import com.angelfirela.brawlermaker.core.ApkGameFiles
 import com.angelfirela.brawlermaker.core.Brawler
 import com.angelfirela.brawlermaker.core.ErrorLog
+import com.angelfirela.brawlermaker.core.Move
 import com.angelfirela.brawlermaker.core.Rarity
 import com.angelfirela.brawlermaker.ui.AppState
 import com.angelfirela.brawlermaker.ui.BrawlerMakerApp
@@ -33,8 +37,12 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.awt.Color
+import java.awt.image.BufferedImage
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.zip.ZipFile
+import javax.imageio.ImageIO
 
 /** Walks through the whole app at desktop and phone sizes and writes what it sees to build/screens. */
 class ScreensTest {
@@ -234,6 +242,58 @@ class ScreensTest {
         ui { state.saveDraft(); state.exportApk() }
         waitFor("the export") { state.export !is ExportStatus.Running && state.export !is ExportStatus.Idle }
         ui { assertTrue(state.export.toString(), state.export is ExportStatus.Done) }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun `turning off animations and choosing portraits`() {
+        assumeTrue("no test APK given", apk.isFile)
+        lateinit var state: AppState
+        ui { state = AppState(FakePlatform(temp.newFolder()), CoroutineScope(Dispatchers.Swing)) }
+        waitFor("startup") { state.game == GameStatus.Missing }
+        ui { state.pickGame() }
+        waitFor("the game to load") { state.data != null }
+        /** All of the look page at once. */
+        fun page(name: String, click: String? = null) = ui {
+            ImageComposeScene(1180, 1900, Density(1f)) { BrawlerMakerApp(state, "test") }.use { scene ->
+                for (step in 1..25) { Thread.sleep(40); scene.render(step * 50_000_000L) }
+                if (click != null) {
+                    fun all(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::all)
+                    val target = scene.semanticsOwners.flatMap { all(it.rootSemanticsNode) }
+                        .first { node -> node.config.getOrNull(SemanticsProperties.ToggleableState) != null && all(node).any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == click } == true } }
+                    for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
+                        scene.sendPointerEvent(
+                            type, target.boundsInRoot.center, buttons = PointerButtons(isPrimaryPressed = type == PointerEventType.Press),
+                            button = PointerButton.Primary.takeIf { type != PointerEventType.Move },
+                        )
+                        scene.render(1_300_000_000)
+                    }
+                }
+                for (step in 1..10) { Thread.sleep(20); scene.render(1_400_000_000 + step * 50_000_000L) }
+                File(File("build/screens").apply { mkdirs() }, "e-$name.png").writeBytes(scene.render(2_000_000_000).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            }
+        }
+        val cart = state.data!!.skins.first { it.isProp && "cart" in it.id.lowercase() + it.label.lowercase() }
+        ui { state.newBrawler(); state.step = Step.LOOK; state.update { copy(name = "Cart", model = cart.id, texture = cart.id) } }
+        page("1-cart", click = "WALK")
+        assertEquals(setOf(Move.WALK), state.draft!!.stillMoves)
+        ui { state.portraitFromModel(null) }
+        waitFor("the cart's portrait") { state.draft!!.customPortrait != null }
+        page("2-cart-portrait")
+        ui { state.saveDraft(); state.newBrawler(); state.step = Step.LOOK; state.update { copy(name = "Shelly") }; state.portraitFromModel(null) }
+        waitFor("Shelly's portrait") { state.draft!!.customPortrait != null }
+        page("3-shelly-portrait")
+        val drawn = state.draft!!.customPortrait
+        picked = File(temp.root, "photo.jpg").also { ImageIO.write(BufferedImage(900, 500, BufferedImage.TYPE_INT_RGB).apply { createGraphics().run { color = Color.ORANGE; fillRect(0, 0, 900, 500); color = Color.BLUE; fillOval(250, 50, 400, 400) } }, "jpg", it) }
+        ui { state.importPortrait() }
+        waitFor("the picture") { state.draft!!.customPortrait != drawn }
+        page("4-picture")
+        ui { state.saveDraft(); shoot(state, "e-5-home", waitMs = 200); state.openExport(); shoot(state, "e-6-export", waitMs = 200); state.exportFiles() }
+        waitFor("the export") { state.export !is ExportStatus.Running && state.export !is ExportStatus.Idle }
+        val file = (state.export as? ExportStatus.Done ?: error(state.export.toString())).file
+        ZipFile(file).use { zip -> assertTrue(listOf("ui.sc", "ui_tex.sc").all { zip.getEntry("assets/sc/$it") != null }) }
+        System.getenv("BRAWLERMAKER_KEEP_PORTRAITS")?.let { out ->
+            ZipFile(file).use { zip -> for (name in listOf("ui.sc", "ui_tex.sc")) File(out, name).writeBytes(zip.getInputStream(zip.getEntry("assets/sc/$name")).use { it.readBytes() }) }
+        }
     }
 
     @Test fun `getting and using the newer brawlers`() {

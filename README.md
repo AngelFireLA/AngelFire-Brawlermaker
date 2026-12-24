@@ -23,13 +23,15 @@ Brawlers are saved in the app, so you can edit them later, put several in one ga
 
 In the **Look** step you can import any `.glb` file, for example from Blender. The app resizes it, puts it on the ground and shows how it will look.
 
-- Animations named Idle, Walk, Attack, Super, Pushed, Win and Lose are used. The app makes up the missing ones, so models without bones work too.
+- Animations named Idle, Walk, Attack, Super, Pushed, Win and Lose are used. The app makes up the missing ones, so models without bones work too. If one looks wrong on your model, like a tank that waddles, turn it off under **Animations**.
 - Export with the textures included and without compression.
 - The limits are 65,535 points and 253 bones. The app warns you about anything else that might not look right.
 
 The ball, mine carts, safe and boxes from the game can be used as models too.
 
-Brawlers that came after v29 are an optional download, under **Newer brawlers** when you choose a model. They only change the look: attacks, sounds and portraits still come from v29.
+Brawlers that came after v29 are an optional download, under **Newer brawlers** when you choose a model. They only change the look: attacks and sounds still come from v29.
+
+For the icon in the menus, use one from the game, import a picture, or make one from the 3D model. Your own icons need a full v29 game, not just its CSV files.
 
 ### Other versions (advanced)
 

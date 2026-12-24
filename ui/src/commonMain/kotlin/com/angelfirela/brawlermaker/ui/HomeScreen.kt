@@ -177,7 +177,7 @@ private fun BrawlerCard(state: AppState, brawler: Brawler, modifier: Modifier = 
             Modifier.fillMaxWidth().then(card.glow).clickable(card.interaction, null, enabled = state.data != null, role = Role.Button, onClickLabel = "Edit") { state.edit(brawler) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Portrait(state.data?.hero(brawler.portrait)?.icon, 76.dp, brawler.rarity.color)
+            BrawlerPortrait(state, brawler, 76.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Title(brawler.name, size = 22.sp)
                 Title(brawler.rarity.label, size = 14.sp, color = brawler.rarity.color)

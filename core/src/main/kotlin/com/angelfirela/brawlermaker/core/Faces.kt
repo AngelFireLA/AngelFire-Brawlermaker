@@ -1,9 +1,6 @@
 package com.angelfirela.brawlermaker.core
 
-import org.tukaani.xz.LZMAInputStream
-import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.min
 
@@ -67,7 +64,7 @@ private class ScClips(main: ByteArray, texture: ByteArray) {
     private val sheet: Picture
 
     init {
-        with(unpack(main)) {
+        with(ScFile.unpack(main)) {
             position(position() + 17)
             val ids = IntArray(short()) { 0 }
             for (i in ids.indices) ids[i] = short()
@@ -82,7 +79,7 @@ private class ScClips(main: ByteArray, texture: ByteArray) {
             }
         }
         var found: Picture? = null
-        with(unpack(texture)) { tags { tag -> if (found == null && tag in TEXTURES) found = readSheet(tag) } }
+        with(ScFile.unpack(texture)) { tags { tag -> if (found == null && tag in ScFile.TEXTURES) found = readSheet(tag) } }
         sheet = found ?: throw IllegalArgumentException("no texture")
     }
 
@@ -178,7 +175,7 @@ private class ScClips(main: ByteArray, texture: ByteArray) {
         val pixels = IntArray(width * height)
         fun pixel(): Int { val value = getInt(); return value and 0xFF00FF00.toInt() or (value and 0xFF shl 16) or (value ushr 16 and 0xFF) }
         // Newer files store the picture in tiles.
-        val tile = if (tag in TILED) 32 else max(width, height)
+        val tile = if (tag in ScFile.TILED) ScFile.TILE else max(width, height)
         for (top in 0 until height step tile) for (left in 0 until width step tile) {
             for (y in top until min(top + tile, height)) for (x in left until min(left + tile, width)) pixels[y * width + x] = pixel()
         }
@@ -202,22 +199,5 @@ private class ScClips(main: ByteArray, texture: ByteArray) {
         val size = byte()
         if (size == 0xFF) return null
         return ByteArray(size).also(::get).toString(Charsets.UTF_8)
-    }
-
-    private companion object {
-        val TEXTURES = setOf(1, 16, 19, 24, 27, 28, 29)
-        val TILED = setOf(27, 28, 29)
-
-        /** After "SC", a version and a checksum comes LZMA data, with a size that's shorter than usual. */
-        fun unpack(bytes: ByteArray): ByteBuffer {
-            val header = ByteBuffer.wrap(bytes)
-            require(header.getShort().toInt() == 0x5343 && header.getInt() == 1) { "not an old .sc file" }
-            val start = 10 + header.getInt()
-            header.order(ByteOrder.LITTLE_ENDIAN)
-            val size = header.getInt(start + 5)
-            val input = ByteArrayInputStream(bytes, start + 9, bytes.size - start - 9)
-            val data = LZMAInputStream(input, size.toLong(), bytes[start], header.getInt(start + 1)).use { it.readBytes() }
-            return ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-        }
     }
 }

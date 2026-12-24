@@ -33,12 +33,14 @@ import java.nio.file.StandardCopyOption
 import javax.swing.JFileChooser
 import javax.swing.UIManager
 
+private val VERSION = System.getProperty("brawlermaker.version") ?: "dev"
+
 fun main() {
     runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
     application {
         val platform = remember { DesktopPlatform() }
         val scope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main) }
-        val state = remember { AppState(platform, scope) }
+        val state = remember { AppState(platform, scope).apply { errors.catchCrashes() } }
         Window(
             onCloseRequest = ::exitApplication,
             title = "Brawler Maker",
@@ -55,7 +57,7 @@ fun main() {
                 window.minimumSize = Dimension(420, 560)
                 onDispose { scope.cancel() }
             }
-            BrawlerMakerApp(state, System.getProperty("brawlermaker.version") ?: "dev")
+            BrawlerMakerApp(state, VERSION)
         }
     }
 }
@@ -67,6 +69,7 @@ private class DesktopPlatform : Platform {
         System.getenv("LOCALAPPDATA") != null -> File(System.getenv("LOCALAPPDATA"), "BrawlerMaker")
         else -> File(System.getProperty("user.home"), ".local/share/BrawlerMaker")
     }
+    override val about = "Brawler Maker $VERSION, ${System.getProperty("os.name")} ${System.getProperty("os.version")}"
     override val canInstall = false
     override val canPickFolder = true
 

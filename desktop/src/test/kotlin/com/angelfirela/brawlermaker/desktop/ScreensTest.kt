@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.use
 import com.angelfirela.brawlermaker.core.ApkGameFiles
 import com.angelfirela.brawlermaker.core.Brawler
+import com.angelfirela.brawlermaker.core.ErrorLog
 import com.angelfirela.brawlermaker.core.Rarity
 import com.angelfirela.brawlermaker.ui.AppState
 import com.angelfirela.brawlermaker.ui.BrawlerMakerApp
@@ -125,6 +126,23 @@ class ScreensTest {
         ui { state.back(); state.share(state.brawlers.first()) }
         waitFor("sharing") { saved.isNotEmpty() }
         assertEquals("Time Master.brawler", saved.single().name)
+    }
+
+    @Test fun `offers the error log after a crash`() {
+        val home = temp.newFolder()
+        ErrorLog(File(home, "errors.txt"), "test").add("Crashed", IllegalStateException("boom"))
+        File(home, "errors.txt.crashed").createNewFile()
+        lateinit var state: AppState
+        ui { state = AppState(FakePlatform(home), CoroutineScope(Dispatchers.Swing)) }
+        waitFor("startup") { state.game == GameStatus.Missing }
+        ui {
+            shoot(state, "8-crashed")
+            state.notice!!.let { state.notice = null; it.onConfirm() }
+        }
+        waitFor("the log") { saved.isNotEmpty() && state.notice?.title == "Saved" }
+        assertTrue("boom" in saved.single().readText())
+        ui { state.notice = null; state.openAbout(); shoot(state, "8-about") }
+        ui { assertEquals(null, AppState(FakePlatform(home), CoroutineScope(Dispatchers.Swing)).notice) }
     }
 
     @Test fun `switching to another version and back`() {

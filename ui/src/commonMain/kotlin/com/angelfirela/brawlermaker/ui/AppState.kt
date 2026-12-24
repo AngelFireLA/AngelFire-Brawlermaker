@@ -8,6 +8,7 @@ import com.angelfirela.brawlermaker.core.BaseGame
 import com.angelfirela.brawlermaker.core.Brawler
 import com.angelfirela.brawlermaker.core.BrawlerMakerException
 import com.angelfirela.brawlermaker.core.CustomModel
+import com.angelfirela.brawlermaker.core.ErrorLog
 import com.angelfirela.brawlermaker.core.ExportStage
 import com.angelfirela.brawlermaker.core.Exporter
 import com.angelfirela.brawlermaker.core.FolderGameFiles
@@ -49,11 +50,13 @@ sealed interface ExportStatus {
     data class Failed(val message: String) : ExportStatus
 }
 
-class Notice(val title: String, val text: String, val confirm: String? = null, val onConfirm: () -> Unit = {})
+/** [harmless] is for a [confirm] button that doesn't throw anything away. */
+class Notice(val title: String, val text: String, val confirm: String? = null, val harmless: Boolean = false, val onConfirm: () -> Unit = {})
 
 /** All app state and actions. Must be used from the main thread; slow work moves itself off it. */
 class AppState(val platform: Platform, private val scope: CoroutineScope, private val packLink: String = ModelPack.LINK) {
     val library = Library(platform.storage)
+    val errors = ErrorLog(File(platform.storage, "errors.txt"), platform.about)
 
     var screen by mutableStateOf(Screen.HOME)
         private set
@@ -92,6 +95,9 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
     val canGoBack: Boolean get() = notice != null || screen != Screen.HOME
 
     init {
+        if (errors.crashed()) {
+            notice = Notice("Brawler Maker crashed", "Sorry! Save the error log and send it on Discord, so it can be fixed.", "Save the log", harmless = true, ::saveErrors)
+        }
         scope.launch {
             brawlers = withContext(Dispatchers.IO) { library.load() }
             pack = withContext(Dispatchers.IO) { library.modelPack.takeIf(File::isFile)?.let { runCatching { ModelPack.open(it) }.getOrNull() } }
@@ -185,8 +191,8 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                game = GameStatus.Failed(describe(e))
+            } catch (e: Throwable) {
+                game = GameStatus.Failed(describe(label, e))
             } finally {
                 platform.keepAwake(false)
             }
@@ -289,8 +295,8 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
                 pack = withContext(Dispatchers.IO) { ModelPack.download(library.modelPack, packLink) { ensureActive(); packProgress = it } }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                notice = Notice("Couldn't get the newer brawlers", describe(e))
+            } catch (e: Throwable) {
+                notice = Notice("Couldn't get the newer brawlers", describe("Newer brawlers", e))
             } finally {
                 platform.keepAwake(false)
                 packProgress = null
@@ -321,8 +327,8 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
         library.save(brawler)
         brawlers = if (brawlers.any { it.id == brawler.id }) brawlers.map { if (it.id == brawler.id) brawler else it } else brawlers + brawler
         true
-    } catch (e: Exception) {
-        notice = Notice("Couldn't save", describe(e))
+    } catch (e: Throwable) {
+        notice = Notice("Couldn't save", describe("Saving ${brawler.name}", e))
         false
     }
 
@@ -368,8 +374,8 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
                 export = ExportStatus.Done(output, isApk)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                export = ExportStatus.Failed(describe(e))
+            } catch (e: Throwable) {
+                export = ExportStatus.Failed(describe("Building the game", e))
             } finally {
                 platform.keepAwake(false)
             }
@@ -394,7 +400,7 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
     fun closeEditor() {
         val untouched = draft == original || (original == null && draft?.name.isNullOrBlank())
         if (untouched) leaveEditor() else {
-            notice = Notice("Discard changes?", "Your changes to this brawler haven't been saved.", "Discard", ::leaveEditor)
+            notice = Notice("Discard changes?", "Your changes to this brawler haven't been saved.", "Discard", onConfirm = ::leaveEditor)
         }
     }
 
@@ -409,15 +415,24 @@ class AppState(val platform: Platform, private val scope: CoroutineScope, privat
                 work()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                notice = Notice(failure, describe(e))
+            } catch (e: Throwable) {
+                notice = Notice(failure, describe(failure, e))
             }
         }
     }
 
-    private fun describe(e: Exception): String = when (e) {
-        is BrawlerMakerException -> e.message.orEmpty()
-        else -> e.message?.takeIf(String::isNotBlank) ?: e::class.java.simpleName
+    fun saveErrors() = guarded {
+        platform.saveFile("BrawlerMaker-errors.txt", errors.file)?.let { notice = Notice("Saved", it) }
+    }
+
+    /** What to tell the user. Anything they didn't cause themselves also goes in the error log. */
+    private fun describe(doing: String, e: Throwable): String {
+        if (e !is BrawlerMakerException || e.cause != null) errors.add(doing, e)
+        return when (e) {
+            is BrawlerMakerException -> e.message.orEmpty()
+            is OutOfMemoryError -> "There isn't enough memory for this. Close other apps and try again, or use fewer imported models."
+            else -> e.message?.takeIf(String::isNotBlank) ?: e::class.java.simpleName
+        }
     }
 
     private companion object {

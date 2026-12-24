@@ -21,6 +21,8 @@ class AndroidPlatform(private val context: Context) : Platform {
     private var pending: CompletableDeferred<Uri?>? = null
 
     override val storage: File = context.filesDir
+    override val about = "Brawler Maker ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}, " +
+        "${Build.SUPPORTED_ABIS.joinToString()}, ${Runtime.getRuntime().maxMemory() / 1024 / 1024} MB for apps"
     override val canInstall = true
 
     // Shown for games that only contain 32-bit code, which some recent phones can't run at all.

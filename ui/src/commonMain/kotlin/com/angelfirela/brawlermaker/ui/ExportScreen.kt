@@ -76,6 +76,7 @@ fun ExportScreen(state: AppState) = CenteredPage {
                     "If Android says the app conflicts with another package, uninstall your current copy of the game and try again. " +
                         "Games made with Brawler Maker update each other."
                 )
+                if (export.isApk) Body("If the game crashes, open it again. It then saves a log in Downloads that you can send on Discord.")
             }
             BrawlButton("Done", state::back, color = Palette.blue)
         }
@@ -88,6 +89,7 @@ fun AboutScreen(state: AppState, version: String) = CenteredPage {
         Title("Brawler Maker $version", size = 26.sp, maxLines = 2)
         Body("By AngelFire. Free and open source (MIT).", size = 15.sp)
         BrawlButton("Discord", { state.platform.openUrl("https://discord.gg/B3bKcEvWEA") }, color = Palette.blue)
+        if (!state.errors.isEmpty) BrawlButton("Save the error log", state::saveErrors, color = Palette.panelLight)
         BrawlButton("Source code", { state.platform.openUrl("https://github.com/AngelFireLA/AngelFire-Brawlermaker") }, color = Palette.panelLight)
     }
     Panel(Modifier.fillMaxWidth()) {

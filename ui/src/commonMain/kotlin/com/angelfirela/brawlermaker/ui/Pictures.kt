@@ -54,6 +54,8 @@ internal fun readPicture(bytes: ByteArray): Picture? = try {
     }
 } catch (_: Exception) {
     null
+} catch (_: OutOfMemoryError) {
+    null
 }
 
 private fun Picture.toImage(): ImageBitmap = toPng().decodeToImageBitmap()

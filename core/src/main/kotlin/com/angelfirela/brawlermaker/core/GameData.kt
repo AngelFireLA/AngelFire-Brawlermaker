@@ -195,8 +195,9 @@ class GameData private constructor(
             val skins = tables.getValue("skins").rows.mapNotNull { row ->
                 val conf = confs[row["Conf"].ifEmpty { row.name }] ?: return@mapNotNull null
                 val hero = heroById[conf["Character"]]
-                val label = texts[row["TID"]]?.takeIf(String::isNotBlank)
-                    ?: hero?.name?.takeIf { hero.defaultSkin == row.name }
+                // Some default skins still carry the name of a skin they were copied from.
+                val label = hero?.name?.takeIf { hero.defaultSkin == row.name }
+                    ?: texts[row["TID"]]?.takeIf(String::isNotBlank)
                     ?: humanize(row.name)
                 // Rebuilding scenery takes its 3D file, which a ZIP of only CSV files doesn't have. Scenery also has
                 // its textures in that file; the few rows that name one are loose pieces of other models.

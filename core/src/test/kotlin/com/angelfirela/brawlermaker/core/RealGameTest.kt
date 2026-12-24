@@ -82,6 +82,11 @@ class RealGameTest {
         assertEquals("sort orders must be new and unique", brawlers.size, (newSort.toSet() - oldSort.toSet()).size)
     }
 
+    @Test fun `default skins are called like their brawler`() {
+        for (hero in game.heroes) assertEquals(hero.name, game.skin(hero.defaultSkin)?.label)
+        assertEquals(1, game.skins.count { it.label.equals("Red Nose Nita", ignoreCase = true) })
+    }
+
     @Test fun `awkward names stay safe`() {
         val names = listOf("Crow", "Crow", "Zoé & \"Max\", Jr.", "日本", "💥")
         val rows = CsvTable(ModBuilder(game) { null }.build(names.map { brawler(it) }).getValue("csv_logic/characters.csv")).rows
@@ -96,6 +101,7 @@ class RealGameTest {
         Exporter.exportApk(apk, listOf(textured, brawler("Second")), { byteArrayOf(1, 2, 3) }, output) { stage, _ ->
             stages.putIfAbsent(stage, (System.nanoTime() - start) / 1_000_000)
         }
+        System.getenv("BRAWLERMAKER_KEEP_EXPORT")?.let { output.copyTo(File(it), overwrite = true) }
         println("export ${(System.nanoTime() - start) / 1_000_000} ms, stages started at $stages, ${output.length()} bytes")
         assertEquals(listOf(output), temp.root.listFiles()!!.toList())
 
@@ -107,11 +113,11 @@ class RealGameTest {
             ZipFile(output).use { after ->
                 val old = before.entries().toList().filterNot { it.name.startsWith("META-INF/") }.associateBy { it.name }
                 val new = after.entries().toList().filterNot { it.name.startsWith("META-INF/") }.associateBy { it.name }
-                assertEquals(setOf("assets/sc3d/bm_timemaster.png"), new.keys - old.keys)
+                assertEquals(setOf("assets/sc3d/bm_timemaster.png", "classes3.dex"), new.keys - old.keys)
                 assertTrue((old.keys - new.keys).isEmpty())
                 val changed = old.keys.filter { old.getValue(it).crc != new.getValue(it).crc }
-                assertTrue(changed.toString(), changed.all { it.startsWith("assets/csv_logic/") || it.startsWith("assets/localization/") })
-                assertEquals(27, changed.size)
+                assertTrue(changed.toString(), changed.all { it.startsWith("assets/csv_logic/") || it.startsWith("assets/localization/") || it == "AndroidManifest.xml" })
+                assertEquals(28, changed.size)
                 assertTrue(old.keys.all { old.getValue(it).method == new.getValue(it).method })
             }
         }
@@ -120,6 +126,24 @@ class RealGameTest {
         assertEquals("Time Master", exported.heroes[39].name)
         val texts = CsvTable(ApkGameFiles(output).read("localization/jp.csv")!!).rows.associateBy { it.name }
         assertEquals("Ticks, tocks\\nand 'rocks' é 日本", texts.getValue("TID_TIMEMASTER_DESC").cells[1])
+    }
+
+    @Test fun `the crash log is added once and leaves the rest of the manifest alone`() {
+        val before = ZipFile(apk).use { zip -> zip.getInputStream(zip.getEntry("AndroidManifest.xml")).use { it.readBytes() } }
+        val added = Exporter.crashLog(apk)
+        assertEquals(setOf("AndroidManifest.xml", "classes3.dex"), added.keys)
+        val after = added.getValue("AndroidManifest.xml")
+        val manifest = BinaryManifest(after)
+        assertEquals("com.fridacat.v29", manifest.packageName)
+        assertTrue("com.angelfirela.brawlermaker.game.CrashLog" in manifest)
+        assertTrue(before.size < after.size)
+        assertArrayEquals(after, BinaryManifest(after).toBytes())
+
+        val again = File(temp.root, "again.apk")
+        java.util.zip.ZipOutputStream(again.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml")); zip.write(after); zip.closeEntry()
+        }
+        assertEquals(emptyMap<String, ByteArray>(), Exporter.crashLog(again))
     }
 
     @Test fun `a failed export leaves nothing behind`() {

@@ -21,7 +21,7 @@ import com.angelfirela.brawlermaker.ui.BrawlerMakerApp
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val platform = AndroidPlatform(application)
-    val state = AppState(platform, viewModelScope)
+    val state = AppState(platform, viewModelScope).apply { errors.catchCrashes() }
 }
 
 class MainActivity : ComponentActivity() {

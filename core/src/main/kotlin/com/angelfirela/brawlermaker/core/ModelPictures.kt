@@ -100,7 +100,7 @@ class ModelPictures(private val game: GameData, private val decode: (ByteArray) 
         attempt { scene(model, texture, customTexture, size)?.draw(size, degrees) }
 
     /** A picture is only a nicety, so an odd file must never get in the way. */
-    private fun <T> attempt(draw: () -> T?): T? = try { draw() } catch (_: RuntimeException) { null } catch (_: java.io.IOException) { null }
+    private fun <T> attempt(draw: () -> T?): T? = try { draw() } catch (_: RuntimeException) { null } catch (_: java.io.IOException) { null } catch (_: OutOfMemoryError) { null }
 
     private fun scene(model: SkinOption, texture: SkinOption, customTexture: ByteArray?, size: Int): Scene? {
         val animation = animations[model.conf["HeroScreenIdleAnim"].ifEmpty { model.conf["IdleAnim"] }]

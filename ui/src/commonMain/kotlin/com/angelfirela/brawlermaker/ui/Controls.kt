@@ -349,7 +349,7 @@ fun NoticeDialog(notice: Notice, onDismiss: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
                 if (notice.confirm != null) {
                     BrawlButton("Cancel", onDismiss, color = Palette.grey, size = 16.sp)
-                    BrawlButton(notice.confirm, { onDismiss(); notice.onConfirm() }, color = Palette.red, size = 16.sp)
+                    BrawlButton(notice.confirm, { onDismiss(); notice.onConfirm() }, color = if (notice.harmless) Palette.green else Palette.red, size = 16.sp)
                 } else BrawlButton("OK", onDismiss, color = Palette.green, size = 16.sp)
             }
         }

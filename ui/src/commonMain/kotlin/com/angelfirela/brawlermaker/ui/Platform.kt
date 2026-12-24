@@ -10,6 +10,9 @@ interface Platform {
     /** Private folder for the base game and saved brawlers. */
     val storage: File
 
+    /** Which version of the app this is and what it runs on, for the error log. */
+    val about: String get() = ""
+
     /** True where an exported APK can be installed on this very device. */
     val canInstall: Boolean
 

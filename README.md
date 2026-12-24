@@ -39,6 +39,7 @@ This is experimental: the files are checked against v14's own, but haven't been 
 
 ## Good to know
 
+- If a game you built crashes, open it again. It then saves a `BrawlStars-crash-...txt` log in Downloads that you can send on Discord. (`gamelog` has the code that does this, and `gamelog/build.sh` compiles it.)
 - Brawl Stars v29 is a **32-bit game**. Some recent phones (such as the Pixel 7 and later) only run 64-bit apps and can't play it.
 - If Android says the game conflicts with another package, uninstall your current v29 Offline first. Games built with Brawler Maker update each other.
 - Windows may show a SmartScreen warning because the app isn't signed with a paid certificate. The full source code is here if you want to check it or build it yourself.

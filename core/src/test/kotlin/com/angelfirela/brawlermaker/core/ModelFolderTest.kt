@@ -21,6 +21,11 @@ class ModelFolderTest {
             val seconds = (System.nanoTime() - start) / 1e9
             println("${file.name} in ${"%.2f".format(seconds)} s: ${report.triangles} triangles, ${report.bones} bones, ${report.moves.mapValues { it.value ?: "-" }}\n   ${report.warnings}")
             val model = CustomModel.open(packed)
+            // What a model pack needs next to the .glb: a small picture and how much the app shrank it.
+            File(out, "small").apply { mkdirs() }.let { small ->
+                File(small, file.nameWithoutExtension + ".png").writeBytes(pictures.sceneOf(model)!!.draw(112, 25.0).toPng())
+                File(small, file.nameWithoutExtension + ".txt").writeText("${model.shrunk}")
+            }
             File(out, "${file.nameWithoutExtension}.png").writeBytes(pictures.sceneOf(model)!!.draw(420, 25.0).toPng())
             // The same thing after the trip through the game's own format.
             val opened = System.nanoTime()

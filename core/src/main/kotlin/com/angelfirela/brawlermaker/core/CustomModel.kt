@@ -33,6 +33,9 @@ class CustomModel private constructor(glb: ByteArray, private val texturePng: By
     /** From the file's own space to a brawler's: the right size, centered and on the ground. */
     private val place: Matrix
     private val shrink: Matrix
+
+    /** How much smaller the model gets, as every model is made to fit the same space. */
+    internal val shrunk: Double
     private val box: Box
     private val sheet = Sheet(model.meshes.map { it.material }.distinct())
 
@@ -56,6 +59,8 @@ class CustomModel private constructor(glb: ByteArray, private val texturePng: By
             for (move in listOf(Move.WIN_LOOP, Move.LOSE_LOOP) + Move.entries) {
                 if (move !in this) left.firstOrNull { move.matches(it.name) }?.let { put(move, it); left -= it }
             }
+            // A single pose is no movement, but still a better way to stand than the shape the model was built in.
+            if (Move.IDLE !in this) model.clips.firstOrNull { it.seconds == 0.0 && Move.IDLE.matches(it.name) }?.let { put(Move.IDLE, it) }
         }
 
         val worlds = pose(clips[Move.IDLE], 0.0)
@@ -66,6 +71,7 @@ class CustomModel private constructor(glb: ByteArray, private val texturePng: By
         if (size.any { !it.isFinite() } || size.max() < 1e-6) throw BrawlerMakerException("That model has no size, so it can't be shown.")
         val scale = minOf(if (size[1] > 0) MAX_HEIGHT / size[1] else Double.MAX_VALUE, MAX_WIDTH / maxOf(size[0], size[2]).coerceAtLeast(1e-9))
         height = size[1] * scale
+        shrunk = scale
         shrink = Matrix.of(Quaternion.NONE, Vector.ZERO, Vector.ONE * scale)
         place = shrink * Matrix.translation(Vector(-(low[0] + high[0]) / 2, -low[1], -(low[2] + high[2]) / 2))
 
@@ -215,7 +221,9 @@ class CustomModel private constructor(glb: ByteArray, private val texturePng: By
             var last = first
             while (true) {
                 val reach = maxOf(longest, groups[last].to - groups[first].from) / 2
-                if (first > 0 && groups[first].from - groups[first - 1].to <= reach) first--
+                // Height 0 is the floor for models that were made for a game.
+                val underFloor = axis == 1 && first > 0 && groups[first - 1].to <= 0 && groups[first].from >= -reach / 25
+                if (first > 0 && !underFloor && groups[first].from - groups[first - 1].to <= reach) first--
                 else if (last < groups.lastIndex && groups[last + 1].from - groups[last].to <= reach) last++
                 else break
             }

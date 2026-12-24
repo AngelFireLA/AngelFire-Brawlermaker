@@ -22,7 +22,7 @@ object BaseGame {
         val page = retrying { open(PAGE_URL).use { it.inputStream.readBytes().toString(Charsets.UTF_8) } }
         val link = directLink(page)
             ?: throw BrawlerMakerException("MediaFire didn't give a download link. Open the page and pick the APK yourself.")
-        fetch(link, part, onProgress)
+        fetch(link, part, onProgress = onProgress)
     }
 
     /** Copies a user-picked game to [target]. [anyVersion] also allows older games and ZIPs of loose CSV files. */
@@ -31,13 +31,15 @@ object BaseGame {
     }
 
     /** Fetches [link], picking up where it left off when the connection drops, as phones' often do. */
-    internal fun fetch(link: String, part: File, onProgress: (Float) -> Unit) {
+    internal fun fetch(
+        link: String, part: File, webPage: String = "MediaFire sent a web page instead of the APK. Open the page and pick the APK yourself.", onProgress: (Float) -> Unit,
+    ) {
         var done = 0L
         retrying(madeProgress = { part.length() > done }) {
             done = part.length()
             open(link, from = done).use { connection ->
                 if (connection.contentType.orEmpty().startsWith("text/")) {
-                    throw BrawlerMakerException("MediaFire sent a web page instead of the APK. Open the page and pick the APK yourself.")
+                    throw BrawlerMakerException(webPage)
                 }
                 // 200 instead of 206 means the server ignored the offset and is starting over.
                 val start = if (connection.responseCode == HttpURLConnection.HTTP_PARTIAL) done else 0L

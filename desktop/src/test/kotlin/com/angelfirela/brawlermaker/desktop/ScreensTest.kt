@@ -19,6 +19,7 @@ import com.angelfirela.brawlermaker.ui.PickedFile
 import com.angelfirela.brawlermaker.ui.Platform
 import com.angelfirela.brawlermaker.ui.Screen
 import com.angelfirela.brawlermaker.ui.Step
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -32,6 +33,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.net.InetSocketAddress
 
 /** Walks through the whole app at desktop and phone sizes and writes what it sees to build/screens. */
 class ScreensTest {
@@ -214,6 +216,75 @@ class ScreensTest {
         ui { state.saveDraft(); state.exportApk() }
         waitFor("the export") { state.export !is ExportStatus.Running && state.export !is ExportStatus.Idle }
         ui { assertTrue(state.export.toString(), state.export is ExportStatus.Done) }
+    }
+
+    @Test fun `getting and using the newer brawlers`() {
+        val file = File(System.getenv("BRAWLERMAKER_TEST_PACK").orEmpty())
+        assumeTrue("no test APK or pack given", apk.isFile && file.isFile)
+        val server = HttpServer.create(InetSocketAddress("localhost", 0), 0)
+        server.createContext("/") { request ->
+            request.responseHeaders.add("Content-Type", "application/octet-stream")
+            request.sendResponseHeaders(200, file.length())
+            request.responseBody.use { out -> file.inputStream().use { it.copyTo(out) } }
+        }
+        server.start()
+        val storage = temp.newFolder()
+        lateinit var state: AppState
+        fun start() {
+            ui { state = AppState(FakePlatform(storage), CoroutineScope(Dispatchers.Swing), "http://localhost:${server.address.port}/") }
+            waitFor("startup") { state.game !is GameStatus.Busy }
+        }
+        /** Opens the model picker, clicks [then] and takes a picture. */
+        fun picker(name: String, then: Offset? = null) = ui {
+            ImageComposeScene(1180, 800, Density(1f)) { BrawlerMakerApp(state, "test") }.use { scene ->
+                var time = 0L
+                fun frames(count: Int) = repeat(count) { time += 16_000_000; scene.render(time); Thread.sleep(8) }
+                frames(20)
+                for (spot in listOfNotNull(Offset(737f, 416f), then)) {
+                    for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
+                        scene.sendPointerEvent(
+                            type, spot, buttons = PointerButtons(isPrimaryPressed = type == PointerEventType.Press),
+                            button = PointerButton.Primary.takeIf { type != PointerEventType.Move },
+                        )
+                        frames(1)
+                    }
+                    frames(60)
+                }
+                File(File("build/screens").apply { mkdirs() }, "d-$name.png").writeBytes(scene.render(time).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            }
+        }
+        try {
+            start()
+            ui { state.pickGame() }
+            waitFor("the game to load") { state.data != null }
+            ui { state.newBrawler(); state.step = Step.LOOK }
+            val newer = Offset(458f, 205f)
+            picker("1-picker")
+            picker("2-before", newer)
+            ui { state.downloadPack(); state.cancelPack() }
+            waitFor("cancelling") { state.packProgress == null }
+            assertEquals(null, state.pack)
+            ui { state.downloadPack() }
+            waitFor("the download") { state.packProgress == null }
+            assertEquals(null, state.notice?.text)
+            assertTrue(state.pack!!.models.any { it.name == "Lumi" })
+            picker("3-after", newer)
+            val lumi = state.pack!!.models.first { it.name == "Lumi" }
+            ui { state.update { copy(name = "Lumi") }; state.usePackModel(lumi) }
+            waitFor("the model") { state.draft!!.customModel != null }
+            assertEquals(lumi.size, state.draft!!.size)
+            ui { shoot(state, "d-4-lumi", waitMs = 1000); state.saveDraft() }
+            // The brawler has its own copy, so it must survive without the pack.
+            ui { state.exportApk() }
+            waitFor("the export") { state.export !is ExportStatus.Running && state.export !is ExportStatus.Idle }
+            assertTrue(state.export.toString(), state.export is ExportStatus.Done)
+            start()
+            assertEquals("the pack is still there after a restart", 72, state.pack?.models?.size)
+            ui { state.edit(state.brawlers.single()); state.step = Step.LOOK }
+            picker("5-again")
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test fun `attack previews`() {

@@ -279,17 +279,25 @@ fun ChoiceRow(
 }
 
 /** [portrait] draws something else than the [icon], at the size it's given. */
-class Choice(val id: String, val label: String, val detail: String?, val icon: String?, val portrait: (@Composable (Dp) -> Unit)? = null)
+class Choice(val id: String, val label: String, val detail: String?, val icon: String?, val portrait: (@Composable (Dp) -> Unit)? = null, val group: Int = 0)
 
-/** Full-size searchable picker. */
+/**
+ * Full-size searchable picker. With [groups], one group shows at a time but searching looks through all of them.
+ * [extra] is shown below the search with the open group and whether anything was found.
+ */
 @Composable
-fun PickerDialog(title: String, choices: List<Choice>, selected: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+fun PickerDialog(
+    title: String, choices: List<Choice>, selected: String?, onPick: (String) -> Unit, onDismiss: () -> Unit,
+    groups: List<String> = emptyList(), extra: @Composable (group: Int, found: Boolean) -> Unit = { _, _ -> },
+) {
     var query by remember { mutableStateOf("") }
-    val shown = remember(query, choices) {
+    var group by remember { mutableStateOf(choices.firstOrNull { it.id == selected }?.group ?: 0) }
+    val shown = remember(query, choices, group) {
         val words = query.trim().split(' ').filter(String::isNotEmpty)
-        choices.filter { choice -> words.all { choice.label.contains(it, true) || choice.detail.orEmpty().contains(it, true) } }
+        if (words.isEmpty() && groups.isNotEmpty()) choices.filter { it.group == group }
+        else choices.filter { choice -> words.all { choice.label.contains(it, true) || choice.detail.orEmpty().contains(it, true) } }
     }
-    val grid = rememberLazyGridState(remember { choices.indexOfFirst { it.id == selected }.coerceAtLeast(0) })
+    val grid = rememberLazyGridState(remember { shown.indexOfFirst { it.id == selected }.coerceAtLeast(0) })
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Panel(Modifier.popIn().padding(12.dp).widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight(0.92f), color = Palette.panel.copy(alpha = 1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -297,7 +305,13 @@ fun PickerDialog(title: String, choices: List<Choice>, selected: String?, onPick
                 BrawlButton("Close", onDismiss, color = Palette.red, size = 14.sp, padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp))
             }
             TextInput("Search", query, { query = it }, "Type a name", 40)
-            if (shown.isEmpty()) Body("Nothing matches “$query”.")
+            if (groups.isNotEmpty() && query.isBlank()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                groups.forEachIndexed { i, name ->
+                    BrawlButton(name, { group = i }, color = if (i == group) Palette.yellow else Palette.grey, size = 14.sp, padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp))
+                }
+            }
+            if (shown.isEmpty() && query.isNotBlank()) Body("Nothing matches “$query”.")
+            extra(if (query.isBlank()) group else -1, shown.isNotEmpty())
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyVerticalGrid(
                     GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), grid, contentPadding = PaddingValues(start = 4.dp, end = 4.dp + scrollbarSpace, top = 4.dp, bottom = 4.dp),

@@ -10,7 +10,9 @@ class Hero(
     val ulti: String,
     val defaultSkin: String,
     internal val row: CsvRow,
-)
+) {
+    val size: Int get() = row.int("Scale", 116)
+}
 
 /** An existing attack or super that a new one can be modelled on. */
 class SkillStyle(
@@ -113,7 +115,7 @@ class GameData private constructor(
             portrait = hero.id,
             health = hero.row.int("Hitpoints", 4000),
             speed = hero.row.int("Speed", 720),
-            size = hero.row.int("Scale", 116),
+            size = hero.size,
             model = hero.defaultSkin,
             texture = hero.defaultSkin,
             attack = skillFrom(style(hero.weapon) ?: styles.first { !it.isSuper }, "", ""),

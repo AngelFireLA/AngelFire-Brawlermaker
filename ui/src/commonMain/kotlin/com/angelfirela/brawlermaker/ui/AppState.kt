@@ -14,6 +14,8 @@ import com.angelfirela.brawlermaker.core.FolderGameFiles
 import com.angelfirela.brawlermaker.core.GameData
 import com.angelfirela.brawlermaker.core.GameFiles
 import com.angelfirela.brawlermaker.core.Library
+import com.angelfirela.brawlermaker.core.ModelPack
+import com.angelfirela.brawlermaker.core.PackModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +52,7 @@ sealed interface ExportStatus {
 class Notice(val title: String, val text: String, val confirm: String? = null, val onConfirm: () -> Unit = {})
 
 /** All app state and actions. Must be used from the main thread; slow work moves itself off it. */
-class AppState(val platform: Platform, private val scope: CoroutineScope) {
+class AppState(val platform: Platform, private val scope: CoroutineScope, private val packLink: String = ModelPack.LINK) {
     val library = Library(platform.storage)
 
     var screen by mutableStateOf(Screen.HOME)
@@ -68,6 +70,15 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
         private set
     var importingModel by mutableStateOf(false)
         private set
+
+    /** The newer brawlers, once downloaded. */
+    var pack by mutableStateOf<ModelPack?>(null)
+        private set
+
+    /** Null while not downloading, and negative while the size isn't known yet. */
+    var packProgress by mutableStateOf<Float?>(null)
+        private set
+    private var packJob: Job? = null
     private var original: Brawler? = null
     private var gameJob: Job? = null
     private var exportJob: Job? = null
@@ -83,6 +94,7 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
     init {
         scope.launch {
             brawlers = withContext(Dispatchers.IO) { library.load() }
+            pack = withContext(Dispatchers.IO) { library.modelPack.takeIf(File::isFile)?.let { runCatching { ModelPack.open(it) }.getOrNull() } }
             openGame()
         }
     }
@@ -260,6 +272,41 @@ class AppState(val platform: Platform, private val scope: CoroutineScope) {
             }
             // A texture made for the previous model wouldn't fit this one.
             update { copy(customModel = name, customModelName = picked.name, customTexture = null) }
+        } finally {
+            importingModel = false
+        }
+    }
+
+    val canDownloadPack: Boolean get() = packLink.isNotEmpty()
+
+    fun downloadPack() {
+        if (packJob?.isActive == true) return
+        packJob = scope.launch {
+            // Set in here, because a job that's cancelled before it starts doesn't clean up either.
+            packProgress = -1f
+            platform.keepAwake(true)
+            try {
+                pack = withContext(Dispatchers.IO) { ModelPack.download(library.modelPack, packLink) { ensureActive(); packProgress = it } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = Notice("Couldn't get the newer brawlers", describe(e))
+            } finally {
+                platform.keepAwake(false)
+                packProgress = null
+            }
+        }
+    }
+
+    fun cancelPack() { packJob?.cancel() }
+
+    /** Uses a copy of the model, so the brawler doesn't need the pack anymore. */
+    fun usePackModel(model: PackModel) = guarded("Can't use that model") {
+        val from = pack ?: return@guarded
+        importingModel = true
+        try {
+            val name = withContext(Dispatchers.Default) { library.saveModel(CustomModel.import(from.model(model.id), ::readPicture).first) }
+            update { copy(customModel = name, customModelName = model.name, customTexture = null, size = model.size) }
         } finally {
             importingModel = false
         }

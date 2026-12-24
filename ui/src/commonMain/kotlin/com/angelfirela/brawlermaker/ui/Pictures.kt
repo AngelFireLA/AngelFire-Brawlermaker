@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.angelfirela.brawlermaker.core.Brawler
 import com.angelfirela.brawlermaker.core.CustomModel
 import com.angelfirela.brawlermaker.core.GameData
+import com.angelfirela.brawlermaker.core.ModelPack
 import com.angelfirela.brawlermaker.core.ModelPictures
 import com.angelfirela.brawlermaker.core.Picture
 import com.angelfirela.brawlermaker.core.Scene
@@ -72,6 +73,13 @@ class Pictures(game: GameData) {
         small.getOrPut(key(model, texture)) { Drawn(drawer.skin(model, texture, size = SMALL)?.toImage()) }
     }
 
+    /** One of the ready-made pictures in a [ModelPack]. */
+    suspend fun load(pack: ModelPack, id: String): Drawn = withContext(workers) {
+        small.getOrPut("pack $id ${pack.hashCode()}") { Drawn(pack.picture(id)?.let { runCatching { it.decodeToImageBitmap() }.getOrNull() }) }
+    }
+
+    suspend fun load(custom: CustomModel): Drawn = withContext(workers) { Drawn(drawer.sceneOf(custom)?.draw(SMALL, 25.0)?.toImage()) }
+
     suspend fun scene(model: SkinOption, texture: SkinOption, customTexture: ByteArray?): Scene? =
         withContext(workers) { drawer.sceneOf(model, texture, customTexture, LARGE) }
 
@@ -94,6 +102,13 @@ fun SkinPortrait(pictures: Pictures?, model: SkinOption?, texture: SkinOption?, 
     val worn = texture ?: model
     val drawn by produceState(pictures.ready(model, worn), pictures, model, worn) { value = pictures.ready(model, worn) ?: pictures.load(model, worn) }
     Portrait(model.hero?.icon, size, color, picture = drawn?.image, loading = drawn == null)
+}
+
+/** A picture that [load] gets, on the usual tile. */
+@Composable
+fun LoadedPortrait(key: Any?, size: Dp, color: Color = Palette.panelLight, load: suspend () -> Pictures.Drawn?) {
+    val drawn by produceState<Pictures.Drawn?>(null, key) { value = load() }
+    Portrait(null, size, color, picture = drawn?.image, loading = drawn == null)
 }
 
 /** What the brawler will look like in the game. Dragging sideways turns it. */

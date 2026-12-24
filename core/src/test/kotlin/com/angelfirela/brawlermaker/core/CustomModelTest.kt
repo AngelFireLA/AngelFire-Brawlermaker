@@ -140,6 +140,21 @@ class CustomModelTest {
         assertEquals("halfway", 0.707, chest.frames[15].matrix().turn(up).z, 1e-2)
     }
 
+    @Test fun `an idle that is a single pose is used`() {
+        val glb = GlbMaker().run {
+            val points = floats("VEC3", 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+            val time = floats("SCALAR", 0.0)
+            val upright = floats("VEC4", 0.0, 0.0, 0.7071068, 0.7071068)
+            build(
+                """"nodes":[{"name":"plank","mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":$points}}]}],
+                "animations":[{"name":"Idle","channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}],"samplers":[{"input":$time,"output":$upright}]}]"""
+            )
+        }
+        val (_, report) = CustomModel.import(glb, ::decodePicture)
+        assertEquals("Idle", report.moves[Move.IDLE])
+        assertTrue("stands up instead of lying down: ${report.warnings}", report.warnings.none { "lying down" in it })
+    }
+
     @Test fun `every material ends up on one texture`() {
         val (packed, _) = CustomModel.import(robot(), ::decodePicture)
         val built = CustomModel.open(packed).build()

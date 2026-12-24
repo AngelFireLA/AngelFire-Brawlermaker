@@ -15,6 +15,9 @@ class Library(val root: File) {
     val otherGame = File(root, "other-game.apk")
     private val otherGameMarker = File(root, "use-other-game")
 
+    /** The optional [ModelPack], once downloaded. */
+    val modelPack = File(root, "newer-brawlers.zip")
+
     /** Whether [otherGame] is the one to open. Remembered between launches. */
     var usesOtherGame: Boolean
         get() = otherGameMarker.isFile && otherGame.isFile

@@ -49,6 +49,7 @@ import com.angelfirela.brawlermaker.core.CustomModel
 import com.angelfirela.brawlermaker.core.Flight
 import com.angelfirela.brawlermaker.core.GameData
 import com.angelfirela.brawlermaker.core.Limits
+import com.angelfirela.brawlermaker.core.ModelPack
 import com.angelfirela.brawlermaker.core.Rarity
 import com.angelfirela.brawlermaker.core.Skill
 import com.angelfirela.brawlermaker.core.SkillStyle
@@ -198,10 +199,14 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("3D model")
         ModelPreview(state, brawler, game, imported?.getOrNull())
+        val custom = brawler.customModel != null
+        if (custom) ChoiceRow("Model", brawler.customModelName ?: "Imported model", null, null, brawler.rarity.color, { picker = "model" }) {
+            LoadedPortrait(imported, 52.dp, brawler.rarity.color) { imported?.getOrNull()?.let { state.pictures?.load(it) } }
+        }
         ChoiceRow(
-            if (brawler.customModel == null) "Skin" else "Sounds like", model?.label ?: brawler.model,
-            model?.hero?.let { if (brawler.customModel == null) "Moves and sounds like ${it.name}" else "Voice, footsteps and effects" },
-            model?.hero?.icon, brawler.rarity.color, { picker = "model" },
+            if (custom) "Sounds like" else "Skin", model?.label ?: brawler.model,
+            model?.hero?.let { if (custom) "Voice, footsteps and effects" else "Moves and sounds like ${it.name}" },
+            model?.hero?.icon, brawler.rarity.color, { picker = if (custom) "sounds" else "model" },
         ) { SkinPortrait(state.pictures, model, model, 52.dp, brawler.rarity.color) }
         NumberInput("Size", brawler.size, { state.update { copy(size = it) } }, 50..300, Limits.size, 2, hint = "${(brawler.size / 1.16f).roundToInt()}%")
     }
@@ -231,12 +236,19 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
         }
     }
     when (picker) {
-        "model" -> SkinPicker("Choose a model", state.pictures, game, brawler.model, null, { picker = null }) { skin ->
+        "sounds" -> SkinPicker("Choose who they sound like", state.pictures, game, brawler.model, null, { picker = null }) {
+            state.update { copy(model = it.id, texture = it.id) }
+        }
+        "model" -> ModelPicker(state, brawler, game, { picker = null }) { skin ->
             state.update {
                 val hero = skin.hero
+                val own = customModel != null
                 copy(
-                    model = skin.id,
-                    texture = if (mixed) texture else skin.id,
+                    model = skin.id, customModel = null, customModelName = null,
+                    customTexture = if (own) null else customTexture,
+                    // Newer brawlers come with a size of their own, which wouldn't fit a skin.
+                    size = if (own) (hero ?: game.defaultHero).size else size,
+                    texture = if (mixed && !own) texture else skin.id,
                     // Keep the portrait in step with the model until the user picks one of their own.
                     portrait = if (hero != null && portrait == model?.hero?.id) hero.id else portrait,
                 )
@@ -249,6 +261,55 @@ private fun Look(state: AppState, brawler: Brawler, game: GameData) {
             "Choose a portrait", remember(game) { game.heroes.map { Choice(it.id, it.name, null, it.icon) } }, brawler.portrait,
             { state.update { copy(portrait = it) }; picker = null }, { picker = null },
         )
+    }
+}
+
+/** The skins of the game, and the newer brawlers when the game can use them. */
+@Composable
+private fun ModelPicker(state: AppState, brawler: Brawler, game: GameData, onDismiss: () -> Unit, onPick: (SkinOption) -> Unit) {
+    val pack = state.pack
+    val possible = remember(game) { game.takesCustomModels } && (pack != null || state.canDownloadPack)
+    val own = skinChoices(game, state.pictures, null)
+    val newer = remember(pack, state.pictures) {
+        pack?.models.orEmpty().map { model ->
+            Choice(PACK + model.id, model.name, "Newer brawler", null, { size -> LoadedPortrait(model, size) { state.pictures?.load(pack!!, model.id) } }, group = 1)
+        }
+    }
+    val selected = if (brawler.customModel == null) brawler.model else newer.firstOrNull { it.label == brawler.customModelName }?.id
+    PickerDialog(
+        "Choose a model", if (possible) own + newer else own, selected,
+        { id ->
+            if (id.startsWith(PACK)) pack?.models?.firstOrNull { PACK + it.id == id }?.let(state::usePackModel) else game.skin(id)?.let(onPick)
+            onDismiss()
+        },
+        onDismiss, groups = if (possible) listOf("From this game", "Newer brawlers") else emptyList(),
+    ) { group, found -> if (possible && (group == 1 || group == -1 && !found)) NewerBrawlers(state, searching = group == -1) }
+}
+
+private const val PACK = "newer:"
+
+/** Getting the optional download, or again when it has been updated. */
+@Composable
+private fun NewerBrawlers(state: AppState, searching: Boolean) {
+    val progress = state.packProgress
+    when {
+        progress != null -> {
+            Body("Downloading the newer brawlers", size = 14.sp)
+            ProgressBar(progress.takeIf { it >= 0 })
+            BrawlButton("Cancel", state::cancelPack, color = Palette.red, size = 14.sp, padding = smallPadding)
+        }
+        state.pack == null -> {
+            Body(
+                if (searching) "Brawlers that came after v29 are an optional download (${ModelPack.SIZE_LABEL})."
+                else "Get the looks and animations of brawlers that came after v29. It's an optional download (${ModelPack.SIZE_LABEL}). They still use attacks and supers from this game.",
+                size = 14.sp,
+            )
+            BrawlButton("Download", state::downloadPack, color = Palette.green, size = 14.sp, padding = smallPadding)
+        }
+        !searching && state.canDownloadPack -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Body("These are only looks. Their attacks still come from this game.", Modifier.weight(1f), size = 13.sp)
+            BrawlButton("Update", state::downloadPack, color = Palette.grey, size = 13.sp, padding = smallPadding)
+        }
     }
 }
 
@@ -297,11 +358,13 @@ private fun ImportedModel(state: AppState, brawler: Brawler, game: GameData, imp
 private fun SkinPicker(
     title: String, pictures: Pictures?, game: GameData, selected: String, wornBy: SkinOption?, onDismiss: () -> Unit, onPick: (SkinOption) -> Unit,
 ) {
-    val choices = remember(game, pictures, wornBy) {
-        game.skins.sortedBy { skin -> game.heroes.indexOf(skin.hero).let { if (it < 0) Int.MAX_VALUE else it } }
-            .map { skin -> Choice(skin.id, skin.label, skin.hero?.name ?: "Pets and others", skin.hero?.icon) { SkinPortrait(pictures, wornBy ?: skin, skin, it) } }
-    }
-    PickerDialog(title, choices, selected, { id -> game.skin(id)?.let(onPick); onDismiss() }, onDismiss)
+    PickerDialog(title, skinChoices(game, pictures, wornBy), selected, { id -> game.skin(id)?.let(onPick); onDismiss() }, onDismiss)
+}
+
+@Composable
+private fun skinChoices(game: GameData, pictures: Pictures?, wornBy: SkinOption?): List<Choice> = remember(game, pictures, wornBy) {
+    game.skins.sortedBy { skin -> game.heroes.indexOf(skin.hero).let { if (it < 0) Int.MAX_VALUE else it } }
+        .map { skin -> Choice(skin.id, skin.label, skin.hero?.name ?: "Pets and others", skin.hero?.icon, { SkinPortrait(pictures, wornBy ?: skin, skin, it) }) }
 }
 
 @Composable

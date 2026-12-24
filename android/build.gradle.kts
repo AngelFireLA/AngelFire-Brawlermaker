@@ -18,7 +18,7 @@ android {
         applicationId = "com.angelfirela.brawlermaker"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30100
+        versionCode = 30101
         versionName = libs.versions.app.get()
     }
     signingConfigs {

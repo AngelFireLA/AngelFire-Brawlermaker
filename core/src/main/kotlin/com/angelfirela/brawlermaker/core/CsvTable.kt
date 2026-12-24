@@ -15,6 +15,10 @@ class CsvTable(private val original: ByteArray) {
     private val quoted: List<Boolean>
     private val appended = StringBuilder()
 
+    /** How many rows there are, with the new ones. */
+    var size: Int
+        private set
+
     init {
         val text = original.toString(Charsets.UTF_8).removePrefix("\uFEFF")
         newline = if (text.contains("\r\n")) "\r\n" else "\n"
@@ -23,6 +27,7 @@ class CsvTable(private val original: ByteArray) {
         index = columns.withIndex().associate { (i, name) -> name to i }
         quoted = if (text.startsWith('"')) parsed.getOrNull(1).orEmpty().map { !it.equals("int", ignoreCase = true) } else emptyList()
         rows = parsed.drop(2).filter { cells -> cells.any(String::isNotEmpty) }.map { CsvRow(index, it) }
+        size = rows.size
     }
 
     fun has(column: String) = column in index
@@ -37,6 +42,7 @@ class CsvTable(private val original: ByteArray) {
     fun appendCells(cells: List<String>) {
         cells.withIndex().joinTo(appended, ",") { (i, cell) -> escape(cell, quoted.getOrElse(i) { false }) }
         appended.append(newline)
+        size++
     }
 
     fun toBytes(): ByteArray {

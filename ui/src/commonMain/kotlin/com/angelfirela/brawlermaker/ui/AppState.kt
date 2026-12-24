@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class Screen { HOME, EDITOR, EXPORT, ABOUT }
 
-enum class Step(val label: String) { BASICS("Basics"), LOOK("Look"), ATTACK("Attack"), SUPER("Super"), REVIEW("Review") }
+enum class Step(val label: String) { BASICS("Basics"), LOOK("Look"), ATTACK("Attack"), SUPER("Super"), POWERS("Powers"), REVIEW("Review") }
 
 sealed interface GameStatus {
     data object Missing : GameStatus

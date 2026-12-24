@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -58,6 +57,11 @@ import com.angelfirela.brawlermaker.core.SkillStyle
 import com.angelfirela.brawlermaker.core.SkinOption
 import com.angelfirela.brawlermaker.core.rangeInTiles
 import com.angelfirela.brawlermaker.core.speedInTilesPerSecond
+import com.angelfirela.brawlermaker.core.Ability
+import com.angelfirela.brawlermaker.core.AreaKind
+import com.angelfirela.brawlermaker.core.NumberUnit
+import com.angelfirela.brawlermaker.core.flight
+import androidx.compose.ui.unit.Dp
 import com.angelfirela.brawlermaker.core.spreadDegrees
 import com.angelfirela.brawlermaker.core.usesProjectileCount
 import com.angelfirela.brawlermaker.ui.res.Res
@@ -69,7 +73,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private val smallPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+internal val smallPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
 
 @Composable
 fun EditorScreen(state: AppState) {
@@ -105,8 +109,9 @@ fun EditorScreen(state: AppState) {
                                 Step.ATTACK -> SkillEditor(state, brawler.attack, false, brawler, game) { state.update { copy(attack = it) } }
                                 Step.SUPER -> {
                                     SkillEditor(state, brawler.superSkill, true, brawler, game) { state.update { copy(superSkill = it) } }
-                                    if (game.starPowers.isNotEmpty()) StarPowerPanel(state, brawler, game)
+                                    SuperCharge(state, brawler, game)
                                 }
+                                Step.POWERS -> Powers(state, brawler, game)
                                 Step.REVIEW -> Review(state, brawler, game, showCard = !wide)
                             }
                         }
@@ -381,14 +386,8 @@ private fun MoveSwitches(state: AppState, brawler: Brawler) {
         Body("Turn off the ones that look wrong on this model. It keeps still instead.", size = 14.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (moves in Move.switches) {
-                val on = moves.none { it in brawler.stillMoves }
-                val shape = RoundedCornerShape(8.dp)
-                val feel = rememberFeel()
-                Box(
-                    feel.motion.clip(shape).background(if (on) Palette.green else Palette.field).then(feel.glow).border(2.5.dp, feel.outline(), shape)
-                        .toggleable(on, feel.interaction, null, role = Role.Switch) { state.update { copy(stillMoves = if (it) stillMoves - moves else stillMoves + moves) } }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                ) { Title(moves.first().label + if (on) "" else " off", size = 14.sp, color = if (on) Color.White else Palette.muted) }
+                val label = moves.first().label
+                Switch(label, moves.none { it in brawler.stillMoves }, { state.update { copy(stillMoves = if (it) stillMoves - moves else stillMoves + moves) } }, "$label off")
             }
         }
         if (brawler.stillMoves.isEmpty()) BrawlButton("All off", { state.update { copy(stillMoves = Move.entries.toSet()) } }, color = Palette.grey, size = 13.sp, padding = smallPadding)
@@ -417,16 +416,19 @@ private fun SkillEditor(state: AppState, skill: Skill, isSuper: Boolean, brawler
     val word = if (isSuper) "super" else "attack"
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle(if (isSuper) "Super" else "Main attack")
-        ChoiceRow("Works like", style?.label ?: skill.style, style?.summary, style?.hero?.icon, brawler.rarity.color, { picker = "style" })
+        ChoiceRow("Works like", style?.label ?: skill.style, style?.summary, style?.hero?.icon, brawler.rarity.color, { picker = "style" }) {
+            StylePortrait(state, game, style, 52.dp, brawler.rarity.color)
+        }
         if (style?.firesProjectiles == true) {
             val projectile = game.projectile(skill.projectile ?: style.projectile)
             ChoiceRow(
                 "Projectile", projectile?.label ?: skill.projectile.orEmpty(), if (skill.projectile == null) "The $word's own" else null,
                 projectile?.hero?.icon, brawler.rarity.color, { picker = "projectile" },
             )
-            AttackPreview(skill, style, projectile?.flight ?: Flight.DEFAULT, brawler.rarity.color) { BrawlerPortrait(state, brawler, 44.dp, it) }
+            AttackPreview(skill, style, skill.shot?.flight ?: projectile?.flight ?: Flight.DEFAULT, brawler.rarity.color) { BrawlerPortrait(state, brawler, 44.dp, it) }
         } else Body("This one doesn't fire normal projectiles, so there's less to change.", size = 13.sp)
     }
+    if (style?.firesProjectiles == true) ShotMaker(skill, style, brawler, game, onChange)
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("Name")
         TextInput("Name", skill.name, { onChange(skill.copy(name = it)) }, if (isSuper) "Infinite Bouncing" else "Time Disease", Limits.NAME_LENGTH)
@@ -434,9 +436,15 @@ private fun SkillEditor(state: AppState, skill: Skill, isSuper: Boolean, brawler
     }
     Panel(Modifier.fillMaxWidth()) {
         SectionTitle("Numbers")
-        NumberInput(
+        if (style?.onlyStuns == true) Body("${style.label} stuns enemies instead of hurting them.", size = 14.sp)
+        else NumberInput(
             "Damage", skill.damage, { onChange(skill.copy(damage = it)) }, 0..5000, Limits.damage, 20,
-            icon = if (isSuper) Res.drawable.stat_super else Res.drawable.stat_attack, hint = if (style != null && (style.volleys > 1 || skill.projectiles > 1 && style.usesProjectileCount)) "per projectile" else null,
+            icon = if (isSuper) Res.drawable.stat_super else Res.drawable.stat_attack, hint = if (skill.damage == 0 && style?.damageForZero != null) "the usual ${style.damageForZero}" else if (style != null && (style.volleys > 1 || skill.projectiles > 1 && style.usesProjectileCount)) "per projectile" else null,
+        )
+        val area = style?.areaRadius
+        if (area != null) NumberInput(
+            "Area size", skill.areaRadius ?: area, { size -> onChange(skill.copy(areaRadius = size.takeIf { it != area })) }, 100..2500, AreaKind.sizes, 50,
+            hint = NumberUnit.DISTANCE.explain(skill.areaRadius ?: area), help = "How far around the brawler it reaches. 300 is one tile.",
         )
         NumberInput("Range", skill.range, { onChange(skill.copy(range = it)) }, 1..60, Limits.range, 1, hint = "${oneDecimal(rangeInTiles(skill.range))} tiles")
         if (style?.firesProjectiles == true) {
@@ -454,8 +462,15 @@ private fun SkillEditor(state: AppState, skill: Skill, isSuper: Boolean, brawler
     }
     when (picker) {
         "style" -> PickerDialog(
-            "Choose how it works", remember(game, isSuper) { game.stylesFor(isSuper).map { Choice(it.id, it.label, it.summary, it.hero.icon) } }, skill.style,
-            { id -> game.style(id)?.let { onChange(game.skillFrom(it, skill.name, skill.description)) }; picker = null }, { picker = null },
+            "Choose how it works", remember(game, isSuper) {
+                game.stylesFor(isSuper).map { Choice(it.id, it.label, it.summary, it.hero.icon, { size -> StylePortrait(state, game, it, size) }, group = if (it.isBoss) 1 else 0) }
+            }, skill.style,
+            { id ->
+                // A projectile that was made here goes with the new style if it fires one.
+                game.style(id)?.let { onChange(game.skillFrom(it, skill.name, skill.description).copy(shot = skill.shot.takeIf { _ -> it.firesProjectiles })) }
+                picker = null
+            },
+            { picker = null }, groups = if (game.styles.any { it.isBoss }) listOf("Brawlers", "Bosses") else emptyList(),
         )
         "projectile" -> PickerDialog(
             "Choose a projectile", remember(game) { game.projectiles.map { Choice(it.id, it.label, it.hero?.name ?: "Other", it.hero?.icon) } },
@@ -465,20 +480,28 @@ private fun SkillEditor(state: AppState, skill: Skill, isSuper: Boolean, brawler
     }
 }
 
-/** Only for older games, which need every brawler to have a star power. */
+/** Who a style belongs to. The game has no icons for its bosses, so those are drawn from their model. */
 @Composable
-private fun StarPowerPanel(state: AppState, brawler: Brawler, game: GameData) {
-    var picking by remember { mutableStateOf(false) }
-    val current = game.starPowerFor(brawler) ?: return
+private fun StylePortrait(state: AppState, game: GameData, style: SkillStyle?, size: Dp, color: Color = Palette.panelLight) {
+    if (style?.isBoss == true) game.skin(style.hero.defaultSkin).let { SkinPortrait(state.pictures, it, it, size, color) }
+    else Portrait(style?.hero?.icon, size, color)
+}
+
+@Composable
+private fun SuperCharge(state: AppState, brawler: Brawler, game: GameData) {
+    val (attack, own) = game.usualCharge(brawler)
     Panel(Modifier.fillMaxWidth()) {
-        SectionTitle("Star power")
-        ChoiceRow("Works like", current.label, "${current.hero.name}'s", current.hero.icon, brawler.rarity.color, { picking = true })
-        Body("This version of the game needs one. Some only do something with the attack or super they were made for.", size = 13.sp)
+        SectionTitle("Charging the super")
+        NumberInput(
+            "From the attack", brawler.attackCharge ?: attack, { value -> state.update { copy(attackCharge = value.takeIf { it != attack }) } }, 0..300, Limits.charge, 5, hint = "%",
+            help = "How fast hits of the main attack charge the super. Most brawlers have about 100. The game never charges the super at all when this is 0.",
+        )
+        NumberInput(
+            "From the super", brawler.superCharge ?: own, { value -> state.update { copy(superCharge = value.takeIf { it != own }) } }, 0..300, Limits.charge, 5, hint = "%",
+            help = "How fast hits of the super charge the next one. Most brawlers have about 100. 0 means the super never recharges itself.",
+        )
+        if ((brawler.attackCharge ?: attack) == 0) Body("With 0 from the attack, this brawler never gets a super.", color = Palette.warning, size = 14.sp)
     }
-    if (picking) PickerDialog(
-        "Choose a star power", remember(game) { game.starPowers.map { Choice(it.id, it.label, it.hero.name, it.hero.icon) } }, current.id,
-        { id -> state.update { copy(starPower = id) }; picking = false }, { picking = false },
-    )
 }
 
 @Composable
@@ -494,14 +517,17 @@ private fun Review(state: AppState, brawler: Brawler, game: GameData, showCard: 
         Line("Class", brawler.title.ifBlank { "Custom brawler" })
         Line("Description", brawler.description.ifBlank { "None" })
         Line("Model", if (brawler.customModel != null) brawler.customModelName ?: "Imported" else game.skin(brawler.model)?.label ?: brawler.model)
-        game.starPowerFor(brawler)?.let { Line("Star power", it.label) }
+        fun names(abilities: List<Ability>) = abilities.joinToString { it.name.ifBlank { game.ability(it.source)?.label ?: it.source } }
+        game.starPowersOf(brawler).takeIf { it.isNotEmpty() }?.let { Line("Star power", names(it)) }
+        game.gadgetsOf(brawler).takeIf { it.isNotEmpty() }?.let { Line("Gadget", names(it)) }
     }
     for ((label, skill) in listOf("Attack" to brawler.attack, "Super" to brawler.superSkill)) Panel(Modifier.fillMaxWidth()) {
         SectionTitle(skill.name.ifBlank { label })
         val style = game.style(skill.style)
         Line("Works like", style?.label ?: skill.style)
         if (skill.projectile != null && style?.firesProjectiles == true) Line("Projectile", game.projectile(skill.projectile!!)?.label ?: skill.projectile!!)
-        Line("Damage", style.hits(skill).let { hits -> if (hits > 1) "${skill.damage} × $hits" else "${skill.damage}" })
+        if (skill.shot != null && style?.firesProjectiles == true) Line("Changes", "Your own projectile")
+        if (style?.onlyStuns != true) Line("Damage", style.hits(skill).let { hits -> if (hits > 1) "${skill.damage} × $hits" else "${skill.damage}" })
         Line("Range", "${oneDecimal(rangeInTiles(skill.range))} tiles")
         if (label == "Attack") Line("Reload", "${oneDecimal(skill.reloadMs / 1000f)} s, ${skill.ammo} ammo")
     }
@@ -515,7 +541,7 @@ private fun SkillStyle?.hits(skill: Skill): Int = when {
 }
 
 @Composable
-private fun Line(label: String, value: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun Line(label: String, value: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     Body(label, Modifier.width(96.dp), size = 14.sp)
     Body(value, Modifier.weight(1f), color = Color.White, size = 14.sp)
 }
@@ -536,4 +562,4 @@ fun PreviewCard(state: AppState, brawler: Brawler, game: GameData, modifier: Mod
     }
 }
 
-private fun oneDecimal(value: Float) = ((value * 10).roundToInt() / 10.0).toString()
+internal fun oneDecimal(value: Float) = ((value * 10).roundToInt() / 10.0).toString()

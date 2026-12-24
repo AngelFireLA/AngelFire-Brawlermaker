@@ -40,7 +40,7 @@ class RealGameTest {
             val skin = game.skins[i * 3 % game.skins.size]
             brawler("Test $i") {
                 copy(
-                    attack = game.skillFrom(style, "A", "B").copy(projectile = game.projectiles[i * 3].id),
+                    attack = game.skillFrom(style, "A", "B").copy(projectile = game.projectiles[i * 3 % game.projectiles.size].id),
                     superSkill = game.skillFrom(game.styles[(i * 7) % game.styles.size], "C", "D"),
                     model = skin.id, texture = skin.id,
                 )

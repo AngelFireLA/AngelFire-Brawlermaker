@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +87,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -146,6 +153,7 @@ fun NumberInput(
     modifier: Modifier = Modifier,
     icon: DrawableResource? = null,
     hint: String? = null,
+    help: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     // While typing, keep exactly what was typed, so clearing the box doesn't fight the user.
@@ -154,6 +162,7 @@ fun NumberInput(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (icon != null) Image(painterResource(icon), null, Modifier.size(20.dp))
             Title(label, size = 15.sp)
+            if (help != null) HelpDot(label, help)
             if (hint != null) Body(hint, Modifier.weight(1f), size = 13.sp, maxLines = 1, align = TextAlign.End)
             else Spacer(Modifier.weight(1f))
             BasicTextField(
@@ -176,6 +185,51 @@ fun NumberInput(
         }
         SliderBar(label, value, { typed = null; onChange(it.coerceIn(limits)) }, slider, step)
     }
+}
+
+/** A small question mark that explains something, when the mouse is on it or after a tap. */
+@Composable
+fun HelpDot(label: String, text: String) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var opened by remember { mutableStateOf(false) }
+    val shown = hovered || opened
+    Box {
+        Box(
+            Modifier.size(22.dp).clip(CircleShape).background(if (shown) Palette.yellow else Palette.panelLight).border(1.5.dp, Palette.ink, CircleShape)
+                .hoverable(interaction).pointerHoverIcon(PointerIcon.Hand)
+                .clickable(interaction, null, role = Role.Button, onClickLabel = "Explain $label") { opened = !opened }
+                .semantics { contentDescription = "About $label: $text" },
+            contentAlignment = Alignment.Center,
+        ) { Title("?", size = 13.sp) }
+        if (shown) Popup(
+            remember { AboveOrBelow }, onDismissRequest = { opened = false },
+        ) {
+            Box(
+                Modifier.padding(6.dp).widthIn(max = 280.dp).clip(fieldShape).background(Palette.ink).border(2.dp, Palette.yellow, fieldShape).padding(horizontal = 12.dp, vertical = 9.dp),
+            ) { Body(text, color = Color.White, size = 14.sp) }
+        }
+    }
+}
+
+/** Above what it belongs to when there's room, and always inside the window. */
+private object AboveOrBelow : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val x = (anchorBounds.center.x - popupContentSize.width / 2).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val above = anchorBounds.top - popupContentSize.height
+        return IntOffset(x, if (above >= 0) above else anchorBounds.bottom)
+    }
+}
+
+/** A chip that is on or off. */
+@Composable
+fun Switch(label: String, on: Boolean, onChange: (Boolean) -> Unit, offLabel: String = label) {
+    val feel = rememberFeel()
+    Box(
+        feel.motion.clip(fieldShape).background(if (on) Palette.green else Palette.field).then(feel.glow).border(2.5.dp, feel.outline(), fieldShape)
+            .toggleable(on, feel.interaction, null, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    ) { Title(if (on) label else offLabel, size = 14.sp, color = if (on) Color.White else Palette.muted) }
 }
 
 @Composable
@@ -288,7 +342,7 @@ class Choice(val id: String, val label: String, val detail: String?, val icon: S
 @Composable
 fun PickerDialog(
     title: String, choices: List<Choice>, selected: String?, onPick: (String) -> Unit, onDismiss: () -> Unit,
-    groups: List<String> = emptyList(), extra: @Composable (group: Int, found: Boolean) -> Unit = { _, _ -> },
+    groups: List<String> = emptyList(), detailLines: Int = 1, extra: @Composable (group: Int, found: Boolean) -> Unit = { _, _ -> },
 ) {
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf(choices.firstOrNull { it.id == selected }?.group ?: 0) }
@@ -328,8 +382,8 @@ fun PickerDialog(
                         ) {
                             choice.portrait?.invoke(60.dp) ?: Portrait(choice.icon, 46.dp)
                             Column(Modifier.weight(1f)) {
-                                Title(choice.label, size = 13.sp, maxLines = 2)
-                                if (choice.detail != null) Body(choice.detail, size = 11.sp, maxLines = 1)
+                                Title(choice.label, size = 13.sp, maxLines = 3)
+                                if (choice.detail != null) Body(choice.detail, size = 11.sp, maxLines = detailLines)
                             }
                         }
                     }

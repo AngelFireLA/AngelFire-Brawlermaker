@@ -8,6 +8,8 @@ import java.text.Normalizer
  */
 class ModBuilder(private val game: GameData, private val readTexture: (String) -> ByteArray?) {
     private val tables = GameData.tables(game.files) - "projectiles"
+    /** Tables that are only changed when a brawler needs it. */
+    private val extra = LinkedHashMap<String, CsvTable>()
     private val texts = game.files.list("localization")
         .filter { it.endsWith(".csv") }
         .associateWith { CsvTable(game.files.read(it) ?: ByteArray(0)) }
@@ -29,6 +31,7 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
         }
         return buildMap {
             tables.forEach { (name, table) -> put("csv_logic/$name.csv", table.toBytes()) }
+            extra.forEach { (name, table) -> put("csv_logic/$name.csv", table.toBytes()) }
             texts.forEach { (path, table) -> put(path, table.toBytes()) }
             animations?.let { put(GameData.ANIMATIONS, it.toBytes()) }
             putAll(added)
@@ -43,8 +46,19 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
         addCards(id, tid, brawler)
         addCharacter(id, tid, brawler)
         addSkin(id, brawler)
-        addSkill(id + "Weapon", brawler.attack, isSuper = false)
-        addSkill(id + "Ulti", brawler.superSkill, isSuper = true)
+        addSkill(id + "Weapon", brawler, brawler.attack, isSuper = false)
+        addSkill(id + "Ulti", brawler, brawler.superSkill, isSuper = true)
+        game.starPowersOf(brawler).forEachIndexed { i, ability -> addAbility(id, brawler, ability, i, "unique", "_SP") }
+        game.gadgetsOf(brawler).forEachIndexed { i, ability -> addAbility(id, brawler, ability, i, "gadget", "_GADGET") }
+    }
+
+    /** Adds [row] to a table that most brawlers don't touch, and returns the name of the new row. */
+    private fun addRow(table: String, template: CsvRow?, row: Map<String, String>): String {
+        val target = extra.getOrPut(table) { CsvTable(game.files.read("csv_logic/$table.csv") ?: error("$table was read before")) }
+        target.append(template, row)
+        // The game sends the number of a row with 9 bits.
+        if (target.size > MAX_ROWS) throw BrawlerMakerException("These brawlers have too many custom projectiles or areas for one game. Leave some of them out.")
+        return row.getValue("Name")
     }
 
     /** The game looks rows up by name, so the id must be plain ASCII and clash with nothing. */
@@ -99,13 +113,69 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             "Name" to "${id}_ulti", "MetaType" to "3", "IconExportName" to "ulti_icon",
             "Skill" to "${id}Ulti", "TID" to "${tid}_ULTI",
         ))
-        game.starPowerFor(brawler)?.let { cards.append(it.row, own + mapOf("Name" to "${id}_unique")) }
     }
+
+    private fun addAbility(id: String, brawler: Brawler, ability: Ability, index: Int, kind: String, textSuffix: String) {
+        val option = game.ability(ability.source) ?: error("checked by problems()")
+        val number = if (index == 0) "" else "_${index + 1}"
+        val tid = "TID_" + id.uppercase() + textSuffix + (index + 1)
+        val values = LinkedHashMap<String, LinkedHashMap<String, String>>()
+        for (it in option.numbers) {
+            val value = option.value(ability, it)
+            if (value != it.default) for (column in it.columns) {
+                values.getOrPut(column.substringBefore('.')) { LinkedHashMap() }[column.substringAfter('.')] = "$value"
+            }
+        }
+        val card = linkedMapOf(
+            "Name" to "${id}_$kind$number", "Target" to id, "LockedForChronos" to "", "DynamicRarityStartSeason" to "", "TID" to tid,
+        )
+        if (!game.oldLayout) card["IconExportName"] = menuIcon(option.icon)
+        card += values["card"].orEmpty()
+        if (option.isGadget) {
+            // In a match the game looks for the card with the name of the gadget, and crashes when there is none.
+            val name = card.getValue("Name")
+            val gadget = linkedMapOf("Name" to name)
+            gadget += values["gadget"].orEmpty()
+            if (game.neverEnds(option, brawler.attack)) gadget["ActiveTicks"] = "${GameData.NEXT_ATTACK_TICKS}"
+            for ((part, column) in listOf("area" to "AreaEffect", "pet" to "PetAreaEffect", "object" to "CustomObject")) values[part]?.let { changed ->
+                val area = option.parts.getValue(part)
+                changed["Radius"]?.toIntOrNull()?.let { radius ->
+                    if (area.int("Radius") > 0) changed["Scale"] = "${(area.int("Scale", 100).toLong() * radius / area.int("Radius")).coerceIn(1, 2000)}"
+                }
+                gadget[column] = addRow("area_effects", area, mapOf("Name" to "${name}_$part") + changed)
+            }
+            card["Skill"] = addRow("accessories", option.parts.getValue("gadget"), gadget)
+        }
+        tables.getValue("cards").append(option.card, card)
+
+        // Every language keeps its own text, unless the user wrote one.
+        val source = option.card["TID"]
+        for ((path, table) in texts) for ((key, suffix, own) in listOf(Triple(tid, "", ability.name), Triple("${tid}_DESC", "_DESC", ability.description))) {
+            val row = textRow(path, source + suffix)
+            if (own.isNotBlank()) table.appendCells(listOf(key) + List(table.columns.size - 1) { gameText(own) })
+            else if (row != null) {
+                val hero = textRow(path, option.hero.row["TID"])
+                table.appendCells(listOf(key) + List(table.columns.size - 1) { i ->
+                    val old = hero?.cells?.getOrNull(i + 1) ?: option.hero.name
+                    AbilityOption.retell(row.cells.getOrElse(i + 1) { "" }, old, gameText(brawler.name))
+                })
+            }
+        }
+    }
+
+    private val menuIcons by lazy { IconSheet.names(game.files) }
+
+    /** Star powers that never came out have no picture of their own, so they borrow the first one of that brawler. */
+    private fun menuIcon(name: String) = if (menuIcons?.contains(name) != false) name else name.substringBeforeLast('_') + "_1"
+
+    private val textRows = HashMap<String, Map<String, CsvRow>>()
+    private fun textRow(path: String, id: String) = textRows.getOrPut(path) { texts.getValue(path).rows.associateBy { it.name } }[id]
 
     private fun addCharacter(id: String, tid: String, brawler: Brawler) {
         val modelHero = game.skin(brawler.model)?.hero ?: game.defaultHero
-        val attackHero = game.style(brawler.attack.style)?.hero ?: game.defaultHero
-        val superHero = game.style(brawler.superSkill.style)?.hero ?: game.defaultHero
+        // A boss is far bigger than a brawler, so where its shots come from wouldn't fit.
+        val attackHero = game.style(brawler.attack.style)?.takeUnless { it.isBoss }?.hero ?: game.defaultHero
+        val (attackCharge, superCharge) = game.usualCharge(brawler)
         val values = LinkedHashMap<String, String>()
         MODEL_COLUMNS.associateWithTo(values) { modelHero.row[it] }
         ATTACK_COLUMNS.associateWithTo(values) { attackHero.row[it] }
@@ -115,7 +185,8 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
             "UltimateSkill" to "${id}Ulti",
             "Speed" to "${brawler.speed}",
             "Hitpoints" to "${brawler.health}",
-            "UltiChargeUltiMul" to superHero.row["UltiChargeUltiMul"],
+            "UltiChargeMul" to "${brawler.attackCharge ?: attackCharge}",
+            "UltiChargeUltiMul" to "${brawler.superCharge ?: superCharge}",
             "DefaultSkin" to "${id}Default",
             "Scale" to "${brawler.size}",
             "TID" to tid,
@@ -231,13 +302,17 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
         return columns
     }
 
-    private fun addSkill(id: String, skill: Skill, isSuper: Boolean) {
+    private fun addSkill(id: String, brawler: Brawler, skill: Skill, isSuper: Boolean) {
         val style = game.style(skill.style) ?: error("checked by problems()")
         val values = linkedMapOf(
             "Name" to id,
             "Damage" to "${skill.damage}",
             "CastingRange" to "${skill.range}",
         )
+        // Mortis's longer dash is divided by the range of the dash, and Surge's super has none.
+        if (skill.range == 0 && style.row["BehaviorType"] == "Charge" && game.starPowersOf(brawler).any { game.ability(it.source)?.card?.get("Type") == "longer_dash" }) {
+            values["CastingRange"] = "1"
+        }
         // Attacks reload by themselves; supers are charged by dealing damage.
         if (!isSuper) {
             values["RechargeTime"] = "${skill.reloadMs}"
@@ -245,6 +320,25 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
         } else if (!style.isSuper) {
             values["RechargeTime"] = ""
             values["MaxCharge"] = ""
+        }
+        if (style.isBoss) {
+            // Bosses switch skills when they get angry, and don't have to aim for themselves.
+            values["SkillCanChange"] = ""
+            if (!isSuper) values["CanAutoShoot"] = "true"
+        }
+        style.area?.let { area ->
+            // The game takes the damage from the area, so changing only the skill would do nothing.
+            val radius = skill.areaRadius ?: area.int("Radius")
+            val changed = buildMap {
+                // Brawlers saved before 3.3 have 0 here, because the app didn't know about the area yet.
+                if (skill.damage != 0 && skill.damage != area.int("Damage") && area["Damage"].isNotEmpty()) put("Damage", "${skill.damage}")
+                if (radius != area.int("Radius")) {
+                    put("Radius", "$radius")
+                    put("Scale", "${(area.int("Scale", 100).toLong() * radius / area.int("Radius").coerceAtLeast(1)).coerceIn(1, 2000)}")
+                }
+            }
+            if (changed.isNotEmpty()) values["AreaEffectObject"] = addRow("area_effects", area, mapOf("Name" to id + "Area") + changed)
+            if (style.row["Damage"].isEmpty()) values["Damage"] = ""
         }
         if (style.firesProjectiles) {
             values["Spread"] = "${skill.spread}"
@@ -257,8 +351,24 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
                     values["ButtonExportName"] = it.row["ButtonExportName"]
                 }
             }
+            skill.shot?.let { values["Projectile"] = addShot(id, it, skill.projectile ?: style.projectile) }
         }
         tables.getValue("skills").append(style.row, values)
+    }
+
+    /** Adds a projectile with its areas and the ones that follow it, and returns the name of the first. */
+    private fun addShot(id: String, shot: CustomShot, look: String): String {
+        val rows = game.shots
+        val template = game.projectileRow(look)
+        fun area(area: CustomArea?, name: String) = area?.let { addRow("area_effects", null, rows.area(it, id + name)) }.orEmpty()
+        val impact = area(shot.impact, "Impact")
+        val leaves = area(shot.leaves, "Leaves")
+        fun add(name: String, shot: CustomShot, next: String, areas: Boolean = true) =
+            addRow("projectiles", template, rows.projectile(shot, look, id + name, if (areas) impact else "", if (areas) leaves else "", next))
+        if (shot.thrown) return add("Shot", shot, "")
+        if (shot.returns) return add("Shot", shot, add("ShotBack", shot.copy(passesWalls = true, homing = 0), "", areas = false))
+        // Each one names the next, so the last one comes first.
+        return (shot.chains downTo 0).fold("") { next, i -> add(if (i == 0) "Shot" else "Shot${i + 1}", shot, next) }
     }
 
     private fun gameText(text: String) = text.trim()
@@ -267,6 +377,7 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
         .filter { it >= ' ' }
 
     private companion object {
+        const val MAX_ROWS = 512
         val TEXTURE_COLUMNS = listOf("BlueTexture", "RedTexture", "BlueSpecular", "RedSpecular")
         val PROJECTILE_COLUMNS = listOf(
             "MainAttackProjectile", "SecondaryProjectile", "UltiProjectile", "AutoAttackProjectile",
@@ -290,7 +401,7 @@ class ModBuilder(private val game: GameData, private val readTexture: (String) -
 
         /** How the character behaves when shooting. */
         val ATTACK_COLUMNS = listOf(
-            "UltiChargeMul", "ReloadEffect", "OutOfAmmoEffect", "DryFireEffect",
+            "ReloadEffect", "OutOfAmmoEffect", "DryFireEffect",
             "AttackStartEffectOffset", "TwoWeaponAttackEffectOffset", "ProjectileStartZ",
             "StopMovementAfterMS", "WaitMS", "ForceAttackAnimationToEnd", "RecoilAmount",
         )

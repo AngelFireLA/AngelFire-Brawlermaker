@@ -33,7 +33,9 @@ class OldGameTest {
         assertFalse(files.isApk)
         assertEquals(22, game.heroes.size)
         assertEquals("SHELLY", game.defaultHero.name)
-        assertEquals(44, game.styles.size)
+        assertEquals(44, game.styles.count { !it.isBoss })
+        assertEquals(emptyList<AbilityOption>(), game.gadgets)
+        println("areas in v14: ${game.areaKinds}, bosses: ${game.styles.filter { it.isBoss }.map { it.label }}")
         assertEquals(22, game.starPowers.size)
         assertEquals("Shell Shock", game.starPowers.first().label)
         assertEquals("shelly_geo.scw", game.skin("BanditGirlDefault")!!.conf["Model"])
@@ -82,7 +84,7 @@ class OldGameTest {
             assertEquals(listOf("", "", "", "", ""), listOf("CostGems", "ObtainType", "TID", "MainAttackProjectile", "UltiProjectile").map { skin[it] })
             val own = cards.getValue(row.name)
             assertEquals(listOf("0", "1", "2", "3", "4"), own.map { it["MetaType"] })
-            assertEquals(game.starPowerFor(brawler)!!.row["Type"], own.last()["Type"])
+            assertEquals(game.powerOf(brawler)!!.card["Type"], own.last()["Type"])
             assertTrue(own.map { it["Skill"] }.filter(String::isNotEmpty).all(skills::containsKey))
         }
     }
@@ -90,8 +92,8 @@ class OldGameTest {
     @Test fun `the star power follows the attack until one is chosen`() {
         val brock = game.style("RocketGirlWeapon")!!
         val auto = brawler("A") { copy(attack = game.skillFrom(brock, "", "")) }
-        assertEquals("Incendiary", game.starPowerFor(auto)!!.label)
-        assertEquals("Shell Shock", game.starPowerFor(auto.copy(starPower = "ShotgunGirl_unique"))!!.label)
+        assertEquals("Incendiary", game.powerOf(auto)!!.label)
+        assertEquals("Shell Shock", game.powerOf(auto.copy(starPower = "ShotgunGirl_unique"))!!.label)
         assertEquals(1, game.problems(auto.copy(starPower = "Nope")).size)
     }
 
@@ -121,15 +123,17 @@ class OldGameTest {
         assertEquals(23, made.starPowers.size)
     }
 
-    @Test fun `v29 has no star powers to choose`() {
+    @Test fun `v29 brawlers can go without a star power`() {
         assumeTrue("no test APK given", apk.isFile)
         val current = GameData.load(ApkGameFiles(apk))
         assertFalse(current.oldLayout)
-        assertNull(current.starPowerFor(current.newBrawler()))
+        assertNull(current.powerOf(current.newBrawler()))
         // A brawler from one version either works in the other or says what's missing.
         val surge = current.styles.first { style -> game.style(style.id) == null }
         val moved = current.newBrawler().copy(name = "X", attack = current.skillFrom(surge, "", ""))
         assertEquals(listOf("The chosen attack style isn't in this base game."), game.problems(moved))
         assertEquals(emptyList<String>(), game.problems(current.newBrawler().copy(name = "X")))
     }
+
+    private fun GameData.powerOf(brawler: Brawler) = starPowersOf(brawler).firstOrNull()?.let { ability(it.source) }
 }

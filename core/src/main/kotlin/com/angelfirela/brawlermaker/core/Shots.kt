@@ -46,7 +46,7 @@ fun shotsOf(skill: Skill, style: SkillStyle, flight: Flight): List<Shot> {
             fun tiles(units: Double) = (units / TILE).toFloat()
             return Shot(
                 delay, time.toFloat().coerceAtLeast(60f), 0f, tiles(shift), tiles(x), tiles(y + shift),
-                tiles(flight.radius.toDouble()), if (flight.thrown) tiles(flight.areaRadius.toDouble()) else 0f, flight.thrown,
+                tiles(flight.radius.toDouble()), tiles(flight.areaRadius.toDouble()), flight.thrown,
             )
         }
         when (style.pattern) {

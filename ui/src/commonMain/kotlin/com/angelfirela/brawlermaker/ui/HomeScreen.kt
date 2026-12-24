@@ -40,7 +40,7 @@ import com.angelfirela.brawlermaker.ui.res.Res
 import com.angelfirela.brawlermaker.ui.res.nav_brawlers
 import com.angelfirela.brawlermaker.ui.res.trophy
 
-private val smallPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+private val cardPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,7 +60,7 @@ fun HomeScreen(state: AppState) {
                             Title("AngelFire's", size = 18.sp, color = Palette.yellow)
                             Title("Brawler Maker", size = 36.sp)
                         }
-                        BrawlButton("About", state::openAbout, color = Palette.panelLight, size = 14.sp, padding = smallPadding)
+                        BrawlButton("About", state::openAbout, color = Palette.panelLight, size = 14.sp, padding = cardPadding)
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) { GamePanel(state) }
@@ -95,7 +95,7 @@ fun HomeScreen(state: AppState) {
 private fun GamePanel(state: AppState) = Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
     @Composable
     fun AdvancedButton() = BrawlButton(
-        if (state.showAdvanced) "Hide advanced" else "Advanced", { state.showAdvanced = !state.showAdvanced }, color = Palette.panelLight, size = 13.sp, padding = smallPadding,
+        if (state.showAdvanced) "Hide advanced" else "Advanced", { state.showAdvanced = !state.showAdvanced }, color = Palette.panelLight, size = 13.sp, padding = cardPadding,
     )
     @Composable
     fun Sources(primary: String, action: () -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -106,7 +106,7 @@ private fun GamePanel(state: AppState) = Column(verticalArrangement = Arrangemen
         is GameStatus.Busy -> Panel(Modifier.fillMaxWidth()) {
             SectionTitle(game.label)
             ProgressBar(game.progress)
-            if (game.canCancel) BrawlButton("Cancel", state::cancelGameWork, color = Palette.red, size = 14.sp, padding = smallPadding)
+            if (game.canCancel) BrawlButton("Cancel", state::cancelGameWork, color = Palette.red, size = 14.sp, padding = cardPadding)
         }
         GameStatus.Missing -> Panel(Modifier.fillMaxWidth()) {
             SectionTitle("Get the game first")
@@ -123,8 +123,8 @@ private fun GamePanel(state: AppState) = Column(verticalArrangement = Arrangemen
             // A wrong file never replaces a game that already works, so offer that one first.
             if (state.hasBaseGame) Sources("Back to v29", state::useDownloadedGame) else Sources("Try the download again", state::downloadGame)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.hasBaseGame) BrawlButton("Download v29 again", state::downloadGame, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
-                BrawlButton("Open download page", { state.platform.openUrl(BaseGame.PAGE_URL) }, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
+                if (state.hasBaseGame) BrawlButton("Download v29 again", state::downloadGame, color = Palette.panelLight, size = 13.sp, padding = cardPadding)
+                BrawlButton("Open download page", { state.platform.openUrl(BaseGame.PAGE_URL) }, color = Palette.panelLight, size = 13.sp, padding = cardPadding)
                 AdvancedButton()
             }
         }
@@ -141,8 +141,8 @@ private fun GamePanel(state: AppState) = Column(verticalArrangement = Arrangemen
                 color = Color.White, size = 15.sp,
             )
             if (game.folder != null || game.isOther) {
-                BrawlButton("Back to v29", state::useDownloadedGame, color = Palette.yellow, size = 13.sp, padding = smallPadding)
-            } else BrawlButton("Change APK", state::pickGame, color = Palette.panelLight, size = 13.sp, padding = smallPadding)
+                BrawlButton("Back to v29", state::useDownloadedGame, color = Palette.yellow, size = 13.sp, padding = cardPadding)
+            } else BrawlButton("Change APK", state::pickGame, color = Palette.panelLight, size = 13.sp, padding = cardPadding)
             AdvancedButton()
         }
     }
@@ -160,9 +160,9 @@ private fun AdvancedPanel(state: AppState) = Panel(Modifier.fillMaxWidth()) {
     )
     Body("This is experimental. Other old versions may work too, but only v14 has been looked at.", size = 13.sp)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.hasOtherGame && !isOther) BrawlButton("Use my other version", state::useOtherGame, color = Palette.green, size = 14.sp, padding = smallPadding)
-        BrawlButton(if (state.hasOtherGame) "Choose another file" else "Choose a file", state::pickOtherGame, color = Palette.blue, size = 14.sp, padding = smallPadding)
-        if (state.platform.canPickFolder) BrawlButton("Use a CSV folder", state::pickGameFolder, color = Palette.panelLight, size = 14.sp, padding = smallPadding)
+        if (state.hasOtherGame && !isOther) BrawlButton("Use my other version", state::useOtherGame, color = Palette.green, size = 14.sp, padding = cardPadding)
+        BrawlButton(if (state.hasOtherGame) "Choose another file" else "Choose a file", state::pickOtherGame, color = Palette.blue, size = 14.sp, padding = cardPadding)
+        if (state.platform.canPickFolder) BrawlButton("Use a CSV folder", state::pickGameFolder, color = Palette.panelLight, size = 14.sp, padding = cardPadding)
     }
 }
 
@@ -197,10 +197,10 @@ private fun BrawlerCard(state: AppState, brawler: Brawler, modifier: Modifier = 
             Body("Put in the game", color = Color.White, size = 14.sp)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            BrawlButton("Edit", { state.edit(brawler) }, color = Palette.yellow, size = 13.sp, padding = smallPadding, enabled = state.data != null)
-            BrawlButton("Copy", { state.duplicate(brawler) }, size = 13.sp, padding = smallPadding)
-            BrawlButton("Share", { state.share(brawler) }, size = 13.sp, padding = smallPadding)
-            BrawlButton("Delete", { state.delete(brawler) }, color = Palette.red, size = 13.sp, padding = smallPadding)
+            BrawlButton("Edit", { state.edit(brawler) }, color = Palette.yellow, size = 13.sp, padding = cardPadding, enabled = state.data != null)
+            BrawlButton("Copy", { state.duplicate(brawler) }, size = 13.sp, padding = cardPadding)
+            BrawlButton("Share", { state.share(brawler) }, size = 13.sp, padding = cardPadding)
+            BrawlButton("Delete", { state.delete(brawler) }, color = Palette.red, size = 13.sp, padding = cardPadding)
         }
     }
 }

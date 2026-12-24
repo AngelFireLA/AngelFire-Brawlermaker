@@ -36,9 +36,22 @@ class SkillStyle(
     val pattern: Int,
     /** How far each gun is from the middle when shots alternate between two, or 0. */
     val twoGunsOffset: Int,
+    /** The area it hits in when it has one instead of projectiles, like Jacky's attack. */
+    internal val area: CsvRow?,
+    /** Whether a boss uses it and not a brawler. */
+    val isBoss: Boolean,
     val summary: String,
     internal val row: CsvRow,
-)
+) {
+    /** Size of its area, 300 to a tile, or null without one. */
+    val areaRadius: Int? get() = area?.int("Radius")?.takeIf { it > 0 }
+
+    /** What 0 damage means for a style with an area, or null when it really is 0. */
+    val damageForZero: Int? get() = area?.int("Damage")?.takeIf { it > 0 }
+
+    /** The game doesn't deal damage with this kind of area, whatever its table says. */
+    val onlyStuns: Boolean get() = area?.get("Type") == "Stun"
+}
 
 class SkinOption(val id: String, val label: String, val hero: Hero?, internal val row: CsvRow, internal val conf: CsvRow) {
     /** Scenery like the football has no animations, and has to be rebuilt before a brawler can use it. */
@@ -48,16 +61,15 @@ class SkinOption(val id: String, val label: String, val hero: Hero?, internal va
 
 class ProjectileOption(val id: String, val label: String, val hero: Hero?, val flight: Flight)
 
-class StarPower(val id: String, val label: String, val hero: Hero, internal val row: CsvRow)
-
 /** Everything the editor offers, read from the base game itself so it always matches it. */
 class GameData private constructor(
     val heroes: List<Hero>,
     val styles: List<SkillStyle>,
     val skins: List<SkinOption>,
     val projectiles: List<ProjectileOption>,
-    /** Only filled for [oldLayout] games, where every brawler must have one. */
-    val starPowers: List<StarPower>,
+    val starPowers: List<AbilityOption>,
+    val gadgets: List<AbilityOption>,
+    internal val shots: ShotRows,
     /** Older versions such as v14 describe skins entirely in skins.csv, without skin_confs.csv. */
     val oldLayout: Boolean,
     internal val files: GameFiles,
@@ -68,7 +80,26 @@ class GameData private constructor(
     private val styleById = styles.associateBy { it.id }
     private val skinById = skins.associateBy { it.id }
     private val projectileById = projectiles.associateBy { it.id }
-    private val starPowerById = starPowers.associateBy { it.id }
+    private val abilityById = (starPowers + gadgets).associateBy { it.id }
+
+    /** How many star powers a brawler can have. Older versions need exactly one. */
+    val maxStarPowers: Int get() = if (starPowers.isEmpty()) 0 else if (oldLayout) 1 else Limits.ABILITIES
+    val maxGadgets: Int get() = if (gadgets.isEmpty()) 0 else Limits.ABILITIES
+
+    /** What custom areas can do in this game. Empty when it can't have custom projectiles. */
+    val areaKinds: List<AreaKind> get() = shots.kinds
+    val areaLooks: List<AreaLook> by lazy { shots.looks.map { AreaLook(it, playerName(it, heroes)) } }
+    fun newArea(kind: AreaKind): CustomArea? = shots.area(kind)
+
+    // Things a projectile can't do in older versions.
+    val projectilesHome: Boolean get() = shots.has("SteerStrength")
+    val projectilesReturn: Boolean get() = shots.has("IsBoomerang")
+    val projectilesBlockCharge: Boolean get() = shots.has("BlockUltiCharge")
+
+    internal fun projectileRow(id: String): CsvRow = shots.row(id)
+
+    /** The numbers of a projectile, ready to be changed. */
+    fun customShot(projectile: String): CustomShot = shots.from(projectile)
 
     /** Imported models borrow the game's own material, so its 3D files must be there. */
     val takesCustomModels: Boolean by lazy { files.read(CustomModel.MATERIALS_FILE) != null && files.read(ANIMATIONS) != null }
@@ -81,12 +112,48 @@ class GameData private constructor(
     fun skin(id: String) = skinById[id]
     fun projectile(id: String) = projectileById[id]
 
-    /** The star power [brawler] gets, or null when this game doesn't need one. */
-    fun starPowerFor(brawler: Brawler): StarPower? {
-        brawler.starPower?.let { id -> starPowerById[id]?.let { return it } }
+    fun ability(id: String): AbilityOption? = abilityById[id]
+
+    /** The star powers [brawler] gets. Games that need one fall back to the one that belongs to the attack. */
+    fun starPowersOf(brawler: Brawler): List<Ability> {
+        val chosen = brawler.starPowers.ifEmpty { listOfNotNull(brawler.starPower?.takeIf { oldLayout }?.let { Ability(it) }) }
+        if (chosen.isNotEmpty() || !oldLayout) return chosen.take(maxStarPowers)
         val hero = style(brawler.attack.style)?.hero
-        return starPowers.firstOrNull { it.hero == hero } ?: starPowers.firstOrNull()
+        return listOfNotNull(starPowers.firstOrNull { it.hero == hero } ?: starPowers.firstOrNull()).map { Ability(it.id) }
     }
+
+    /** The gadgets [brawler] gets, which is none in games from before there were any. */
+    fun gadgetsOf(brawler: Brawler): List<Ability> = brawler.gadgets.take(maxGadgets)
+
+    /**
+     * Whether a gadget for the next attack would stay on for the whole match. The game only switches those off while
+     * it fires projectiles, and for Shelly's and Dynamike's only when several are fired at once.
+     */
+    internal fun neverEnds(gadget: AbilityOption, attack: Skill): Boolean {
+        val row = gadget.parts["gadget"]?.takeIf { it["Type"] == "next_attack_change" } ?: return false
+        val style = style(attack.style) ?: return false
+        if (style.row["BehaviorType"] != "Attack" || style.projectile.isEmpty()) return true
+        return row["SubType"] in NEEDS_SEVERAL && !firesSeveral(style, attack)
+    }
+
+    private fun firesSeveral(style: SkillStyle, attack: Skill) =
+        style.projectile.isNotEmpty() && style.pattern !in ONE_AT_A_TIME && (if (style.firesProjectiles) attack.projectiles else style.projectiles) > 1
+
+    /** What to know about [gadget] with the attack that [brawler] has, or null. */
+    fun gadgetWarning(gadget: AbilityOption, brawler: Brawler): String? {
+        if (!neverEnds(gadget, brawler.attack)) return null
+        val seconds = "It turns off after ${NEXT_ATTACK_TICKS / 20} seconds."
+        return when (gadget.parts.getValue("gadget")["SubType"]) {
+            "1" -> "Made for attacks that fire several projectiles at once. With this one it only adds range. $seconds"
+            "3" -> "Only stuns with attacks that fire several projectiles at once, so it does nothing with this one. $seconds"
+            else -> "Made for attacks that fire projectiles, so it may do nothing with this one. $seconds"
+        }
+    }
+
+    /** How fast the attack and the super of [brawler] charge the super when nothing is chosen, in percent. */
+    fun usualCharge(brawler: Brawler): Pair<Int, Int> = charge(brawler.attack, "UltiChargeMul") to charge(brawler.superSkill, "UltiChargeUltiMul")
+    // Bosses don't have a super to charge.
+    private fun charge(skill: Skill, column: String) = style(skill.style)?.hero?.row?.get(column)?.toIntOrNull()?.takeIf { it > 0 } ?: 100
 
     /**
      * Styles that make sense in a slot. Plain shots work as either; dashes, summons, shields and so on
@@ -139,8 +206,13 @@ class GameData private constructor(
             }
         }
         if (brawler.customModel != null && !takesCustomModels) add("Imported models need a full game, not just its CSV files.")
-        if (oldLayout && brawler.starPower != null && brawler.starPower !in starPowerById) {
-            add("The chosen star power isn't in this base game.")
+        for (ability in starPowersOf(brawler)) if (starPowers.none { it.id == ability.source }) add("A chosen star power isn't in this base game.")
+        for (ability in gadgetsOf(brawler)) if (gadgets.none { it.id == ability.source }) add("A chosen gadget isn't in this base game.")
+        for ((label, skill) in listOf("attack" to brawler.attack, "super" to brawler.superSkill)) {
+            val shot = skill.shot?.takeIf { style(skill.style)?.firesProjectiles == true } ?: continue
+            val areas = listOfNotNull(shot.impact, shot.leaves)
+            if (shot.thrown && areas.isEmpty()) add("The $label throws its projectile over everything, so give it something that happens where it lands.")
+            areas.firstOrNull { it.kind !in areaKinds }?.let { add("This base game doesn't have \"${it.kind.label}\" areas, which the $label uses.") }
         }
     }
 
@@ -187,11 +259,19 @@ class GameData private constructor(
                 }
             if (heroes.isEmpty()) throw BrawlerMakerException("No brawlers were found in this game's characters.csv.")
 
+            val areaRows = files.read("csv_logic/area_effects.csv")?.let(::CsvTable)?.rows?.associateBy { it.name }.orEmpty()
             val styles = heroes.flatMap { hero ->
                 listOf(hero.weapon to false, hero.ulti to true).mapNotNull { (id, isSuper) ->
-                    skills[id]?.let { style(it, hero, isSuper) }
+                    skills[id]?.let { style(it, hero, isSuper, areaRows) }
                 }
             }.distinctBy { it.id }
+
+            val bosses = characters.rows.filter { it["Type"].startsWith("Npc_Boss") }.associate { row ->
+                row.name to Hero(row.name, BOSSES[row.name] ?: humanize(row.name), "", row["WeaponSkill"], row["UltimateSkill"], row["DefaultSkin"], row)
+            }
+            val bossStyles = BOSS_SKILLS.mapNotNull { (id, boss) ->
+                skills[id]?.let { row -> bosses[boss.first]?.let { style(row, it, isSuper = row["BehaviorType"] != "Attack", areaRows, "${it.name} ${boss.second}") } }
+            }
 
             val heroById = heroes.associateBy { it.id }
             val models = files.list("sc3d").toHashSet()
@@ -209,10 +289,13 @@ class GameData private constructor(
             }
 
             val projectileRows = tables.getValue("projectiles").rows.associateBy { it.name }
-            val areas = files.read("csv_logic/area_effects.csv")?.let(::CsvTable)?.rows?.associateBy { it.name }.orEmpty()
-            fun projectile(id: String, label: String, hero: Hero?) = ProjectileOption(id, label, hero, flight(projectileRows[id], areas))
+            fun projectile(id: String, label: String, hero: Hero?): ProjectileOption {
+                // The projectiles of skins only say what they look like.
+                val row = projectileRows[id]
+                return ProjectileOption(id, label, hero, flight(row?.let { projectileRows[it["ParentProjectileForSkin"]] } ?: row, areaRows))
+            }
             val owner = HashMap<String, ProjectileOption>()
-            for (style in styles) if (style.projectile.isNotEmpty()) {
+            for (style in styles + bossStyles) if (style.projectile.isNotEmpty()) {
                 owner.getOrPut(style.projectile) { projectile(style.projectile, style.label, style.hero) }
             }
             // Skins can swap the projectile, which is a nice source of recoloured variants.
@@ -223,16 +306,32 @@ class GameData private constructor(
                 }
             }
             val projectiles = tables.getValue("projectiles").rows.map {
-                owner[it.name] ?: projectile(it.name, humanize(it.name.removeSuffix("Projectile")), null)
+                owner[it.name] ?: projectile(it.name, playerName(it.name.removeSuffix("Projectile"), heroes), null)
             }.sortedBy { option -> heroes.indexOf(option.hero).let { if (it < 0) Int.MAX_VALUE else it } }
 
-            val starPowers = if (!oldLayout) emptyList() else tables.getValue("cards").rows.filter { it["MetaType"] == "4" }.mapNotNull { row ->
-                heroById[row["Target"]]?.let { StarPower(row.name, texts[row["TID"]]?.takeIf(String::isNotBlank) ?: humanize(row["Type"]), it, row) }
+            val patches = files.read("localization/texts_patch.csv")?.let(::CsvTable)?.let { table ->
+                table.rows.associate { it.name to it["EN"] }
+            }.orEmpty()
+            fun text(id: String) = patches[id]?.takeIf(String::isNotBlank) ?: texts[id]?.takeIf(String::isNotBlank)
+            val cards = tables.getValue("cards").rows
+            val starPowers = heroes.flatMap { hero ->
+                cards.filter { it["MetaType"] == "4" && it["Target"] == hero.id }.mapIndexed { i, card ->
+                    Abilities.starPower(card, hero, ::text, card["IconExportName"].ifEmpty { "icon_sp_${hero.row["ItemName"]}_${i + 1}" })
+                }
+            }
+            val gadgetRows = files.read("csv_logic/accessories.csv")?.let(::CsvTable)?.rows?.associateBy { it.name }.orEmpty()
+            val gadgets = heroes.flatMap { hero ->
+                cards.filter { it["MetaType"] == "5" && it["Target"] == hero.id }.mapNotNull { card ->
+                    gadgetRows[card["Skill"]]?.let { Abilities.gadget(card, hero, ::text, it, areaRows) }
+                }
             }
 
             val taken = tables.values.flatMapTo(HashSet()) { t -> t.rows.map { it.name.lowercase() } }
+            (gadgetRows.keys + areaRows.keys).mapTo(taken) { it.lowercase() }
             val lastSort = tables.getValue("cards").rows.maxOfOrNull { it.int("SortOrder") } ?: 0
-            return GameData(heroes, styles, skins, projectiles, starPowers, oldLayout, files, taken, lastSort + 1)
+            return GameData(
+                heroes, styles + bossStyles, skins, projectiles, starPowers, gadgets, ShotRows(projectileRows, areaRows), oldLayout, files, taken, lastSort + 1,
+            )
         }
 
         private fun table(files: GameFiles, name: String, required: List<String>): CsvTable {
@@ -264,8 +363,9 @@ class GameData private constructor(
             )
         }
 
-        private fun style(row: CsvRow, hero: Hero, isSuper: Boolean): SkillStyle {
+        private fun style(row: CsvRow, hero: Hero, isSuper: Boolean, areas: Map<String, CsvRow>, bossLabel: String? = null): SkillStyle {
             val projectile = row["Projectile"]
+            val area = areas[row["AreaEffectObject"]]
             val plainShot = row["BehaviorType"] == "Attack" && projectile.isNotEmpty() &&
                 row["SummonedCharacter"].isEmpty() && row["SpawnedItem"].isEmpty()
             val volleys = row.int("MsBetweenAttacks").let { if (it > 0) row.int("ActiveTime") / it else 1 }.coerceAtLeast(1)
@@ -284,11 +384,11 @@ class GameData private constructor(
             }
             return SkillStyle(
                 id = row.name,
-                label = "${hero.name} ${if (isSuper) "super" else "attack"}",
+                label = bossLabel ?: "${hero.name} ${if (isSuper) "super" else "attack"}",
                 hero = hero,
                 isSuper = isSuper,
                 projectile = projectile,
-                damage = row.int("Damage"),
+                damage = row["Damage"].toIntOrNull() ?: area?.int("Damage") ?: 0,
                 range = row.int("CastingRange"),
                 spread = row.int("Spread"),
                 projectiles = row.int("NumBulletsInOneAttack", 1).coerceAtLeast(1),
@@ -299,10 +399,49 @@ class GameData private constructor(
                 volleyDelayMs = row.int("MsBetweenAttacks", 100),
                 pattern = row.int("AttackPattern"),
                 twoGunsOffset = if (row["TwoGuns"].equals("true", ignoreCase = true)) hero.row.int("TwoWeaponAttackEffectOffset") else 0,
+                area = area.takeIf { projectile.isEmpty() },
+                isBoss = bossLabel != null,
                 summary = summary,
                 row = row,
             )
         }
+
+        /** `TntDudeUltiExplosion` -> `DYNAMIKE Super Explosion`, because players don't know what the game calls its brawlers inside. */
+        private fun playerName(id: String, heroes: List<Hero>): String {
+            val hero = heroes.filter { id.startsWith(it.id) }.maxByOrNull { it.id.length }
+            val rest = humanize(if (hero == null) id else id.removePrefix(hero.id)).trim().replace(Regex("(?i)\\bulti\\b"), "Super")
+            return listOfNotNull(hero?.name, rest.ifEmpty { null }).joinToString(" ")
+        }
+
+        /** How long gadgets for the next attack last when the attack can't end them. */
+        internal const val NEXT_ATTACK_TICKS = 100
+        /** Kinds of `next_attack_change` that the game only handles when several projectiles are fired at once: Shelly's and Dynamike's. */
+        private val NEEDS_SEVERAL = setOf("1", "3")
+        /** Attack patterns that fire projectiles one by one, however many are set. */
+        private val ONE_AT_A_TIME = setOf(1, 2, 3, 6)
+
+        /** What players call the bosses. The game has no names for them. */
+        private val BOSSES = mapOf(
+            "CoopBoss1" to "Robo Rumble boss", "RaidBoss" to "Boss Bot", "BossRaceBoss" to "Takedown boss", "RaidBoss_TownCrush" to "Mega Monster",
+        )
+
+        /** Skills of the bosses, who has them and what to call them. The robots get new ones when they're angry. */
+        private val BOSS_SKILLS = linkedMapOf(
+            "RaidBossRapidFire" to ("RaidBoss" to "lasers"),
+            "RaidBossRapidFire2" to ("RaidBoss" to "angry lasers"),
+            "RaidBossRapidFire3" to ("RaidBoss" to "furious lasers"),
+            "RaidBossRapidFire4" to ("RaidBoss" to "golden lasers"),
+            "RaidBossCharge" to ("RaidBoss" to "dash"),
+            "RaidBossCharge4" to ("RaidBoss" to "enraged dash"),
+            "BossTownCrushAoE" to ("RaidBoss_TownCrush" to "stomp"),
+            "BossTownCrushCharge" to ("RaidBoss_TownCrush" to "jump"),
+            "BossRaceBossRapidFire" to ("BossRaceBoss" to "lasers"),
+            "BossRaceBossChainLightning" to ("BossRaceBoss" to "lightning"),
+            "BossRaceBossRockets" to ("BossRaceBoss" to "rockets"),
+            "BossRaceBossCharge" to ("BossRaceBoss" to "dash"),
+            "BossRapidFire" to ("CoopBoss1" to "shots"),
+            "BossCharge" to ("CoopBoss1" to "dash"),
+        )
 
         /** `Shelly002UltiProjectile` -> `Shelly 002 Ulti Projectile`. */
         internal fun humanize(id: String) = id

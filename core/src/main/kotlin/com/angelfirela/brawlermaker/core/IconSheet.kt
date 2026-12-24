@@ -48,6 +48,15 @@ internal object IconSheet {
         false
     }
 
+    /** Every picture in the menus' sheet, or null when there's no such file to read. */
+    fun names(files: GameFiles): Set<String>? = try {
+        files.read(MAIN)?.let { Contents(ScFile.unpack(it)).names }
+    } catch (_: RuntimeException) {
+        null
+    } catch (_: java.io.IOException) {
+        null
+    }
+
     /** The changed files for a game that also has [icons], by name. */
     fun add(files: GameFiles, icons: Map<String, Picture>): Map<String, ByteArray> = try {
         val sheets = icons.values.chunked(MAX_ROWS).map(::sheet)

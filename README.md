@@ -2,7 +2,7 @@
 
 Create your own Brawl Stars brawlers by filling in simple values, and get a game you can install and play. No modding knowledge needed.
 
-Works on **Windows** and **Android**.
+Works on **Windows** and **Android**, and there's an untested version for **Linux**.
 
 ## Get it
 
@@ -10,6 +10,7 @@ Download the latest version from the [releases page](https://github.com/AngelFir
 
 - **Windows:** run the `.msi`, or unzip the portable version and open `Brawler Maker.exe`. You don't need Java.
 - **Android 8 or newer:** open the `.apk` and allow the installation.
+- **Linux (64-bit PC, untested):** install Java 17 or newer, unpack the `.tar.gz` and run `./brawler-maker.sh` in it.
 
 ## How it works
 
@@ -18,6 +19,18 @@ Download the latest version from the [releases page](https://github.com/AngelFir
 3. **Build the game.** You get a signed APK with all your brawlers in it, ready to install.
 
 Brawlers are saved in the app, so you can edit them later, put several in one game, or share them as `.brawler` files.
+
+### Star powers and gadgets
+
+In the **Powers** step a brawler can get two star powers and two gadgets from the game, with your own numbers, names and descriptions. The question marks explain what each number does. Some of them only do something with the right attack or super, like the ones for turrets, and the app tells you which.
+
+### Attacks
+
+The attacks of bosses, like the Boss Bot and the Mega Monster, are under **Bosses** when you choose how an attack works.
+
+With the **Projectile maker** (experimental) you can change a projectile: speed, size, homing, bouncing, slow, stun, poison, knockback, life steal and more. It can also do something where it lands, like exploding, burning, healing, pulling enemies in or growing bushes. It keeps the look of the projectile you chose. A game has room for 512 projectiles, and v29 already has 266.
+
+**Charging the super**, in the **Super** step, decides how fast hits charge it. Set **From the super** to 0 for a strong super that doesn't recharge itself.
 
 ### Your own 3D models
 
@@ -60,6 +73,7 @@ You need JDK 21 and, for the Android app, the Android SDK (Android Studio instal
 | `gradlew :desktop:run` | Runs the Windows app |
 | `gradlew :desktop:packageReleaseMsi` | Windows installer |
 | `gradlew :desktop:createReleaseDistributable` | Portable Windows app |
+| `gradlew :desktop:packageLinux` | Linux version, which can be made on any system |
 | `gradlew :android:assembleRelease` | Android APK |
 | `gradlew :core:test :desktop:test -PtestApk=path/to/v29.apk` | All tests, including ones that build a real game. Add `-PtestV14=path/to/V14.zip` for the v14 ones, and `-PtestModels=folder` to import and draw every `.glb` in a folder, and `-PtestPack=newer-brawlers.zip` for the download of newer brawlers |
 

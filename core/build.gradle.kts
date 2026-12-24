@@ -25,5 +25,6 @@ tasks.test {
     environment("BRAWLERMAKER_TEST_V14", providers.gradleProperty("testV14").orNull ?: "")
     environment("BRAWLERMAKER_TEST_MODELS", providers.gradleProperty("testModels").orNull ?: "")
     maxHeapSize = "1g"
+    maxParallelForks = 3
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }

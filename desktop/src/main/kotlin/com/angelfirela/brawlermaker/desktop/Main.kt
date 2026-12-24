@@ -62,6 +62,8 @@ fun main() {
     }
 }
 
+private val isWindows = System.getProperty("os.name").startsWith("Windows")
+
 private class DesktopPlatform : Platform {
     var window: Frame? = null
 
@@ -75,7 +77,8 @@ private class DesktopPlatform : Platform {
 
     override suspend fun openFile(title: String, extensions: List<String>): PickedFile? {
         val dialog = FileDialog(window, title, FileDialog.LOAD).apply {
-            file = extensions.joinToString(";") { "*.$it" } // Windows uses this as the filter
+            // Windows uses this as the filter. On Linux it would be the name of a file.
+            if (isWindows) file = extensions.joinToString(";") { "*.$it" }
             setFilenameFilter { _, name -> extensions.any { name.endsWith(".$it", ignoreCase = true) } }
             isVisible = true
         }
@@ -103,7 +106,9 @@ private class DesktopPlatform : Platform {
     }
 
     override fun openUrl(url: String) {
-        Desktop.getDesktop().browse(URI(url))
+        // Java can't open links on every Linux desktop.
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) Desktop.getDesktop().browse(URI(url))
+        else ProcessBuilder("xdg-open", url).start()
     }
 
     override fun install(apk: File) = error("Not available on a computer")

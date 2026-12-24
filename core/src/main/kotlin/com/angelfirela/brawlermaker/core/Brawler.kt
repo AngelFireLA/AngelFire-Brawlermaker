@@ -26,6 +26,10 @@ data class Skill(
     val projectiles: Int,
     val reloadMs: Int = 1500,
     val ammo: Int = 3,
+    /** Replaces the projectile's own numbers, or null to keep them. */
+    val shot: CustomShot? = null,
+    /** Radius of the area that attacks like Jacky's hit in, 300 to a tile, or null for the style's own. */
+    val areaRadius: Int? = null,
 )
 
 @Serializable
@@ -56,8 +60,13 @@ data class Brawler(
     val stillMoves: Set<Move> = emptySet(),
     val attack: Skill,
     val superSkill: Skill,
-    /** Star power to copy in games that need one, or null for the one that belongs to the attack. */
+    /** Star power that brawlers saved before 3.3 have in games that need one. [starPowers] wins. */
     val starPower: String? = null,
+    val starPowers: List<Ability> = emptyList(),
+    val gadgets: List<Ability> = emptyList(),
+    /** How fast hits of the attack and the super charge the super, in percent, or null for what their styles have. */
+    val attackCharge: Int? = null,
+    val superCharge: Int? = null,
     val includeInExport: Boolean = true,
 )
 
@@ -75,6 +84,8 @@ object Limits {
     val projectiles = 1..20
     val reloadMs = 0..4999
     val ammo = 1..4
+    val charge = 0..1000
+    const val ABILITIES = 2
 }
 
 /** Distances are stored in thirds of a tile and speeds in 1/300 tile per second. */
@@ -88,6 +99,8 @@ fun Skill.coerced() = copy(
     projectiles = projectiles.coerceIn(Limits.projectiles),
     reloadMs = reloadMs.coerceIn(Limits.reloadMs),
     ammo = ammo.coerceIn(Limits.ammo),
+    shot = shot?.coerced(),
+    areaRadius = areaRadius?.coerceIn(AreaKind.sizes),
 )
 
 fun Brawler.coerced() = copy(
@@ -96,4 +109,6 @@ fun Brawler.coerced() = copy(
     size = size.coerceIn(Limits.size),
     attack = attack.coerced(),
     superSkill = superSkill.coerced(),
+    attackCharge = attackCharge?.coerceIn(Limits.charge),
+    superCharge = superCharge?.coerceIn(Limits.charge),
 )
